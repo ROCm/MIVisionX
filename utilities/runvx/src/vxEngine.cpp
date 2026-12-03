@@ -1163,8 +1163,12 @@ int CVxEngine::Shell(int level, FILE * fp)
 			shellStatus = code;
 		}
 		fflush(stdout);
-		if (status == BUILD_GRAPH_FAILURE)
-			return -1;
+		if (status == BUILD_GRAPH_FAILURE) {
+			// A nested shell (or an included GDF that ran one) ended after a
+			// failure. Remember it like a failed command and keep going, so that
+			// leaving a failed nested session does not also end this one.
+			shellStatus = -1;
+		}
 		else if (status == BUILD_GRAPH_EXIT)
 			return shellStatus;
 		if (!fp) { printf("%% "); fflush(stdout); }

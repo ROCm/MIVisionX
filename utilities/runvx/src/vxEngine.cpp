@@ -403,10 +403,15 @@ int CVxEngine::ProcessGraph(std::vector<const char *> * graphNameList, size_t be
 			else break;
 		}
 		// execute graph for current frame
+		// Any status other than VX_SUCCESS is a failed frame, including
+		// VX_ERROR_GRAPH_ABANDONED: per the OpenVX spec it means the graph was
+		// stopped by an error or an abandoning callback, so the outputs are not
+		// valid. It used to be accepted as a benign stop, which left the process
+		// exit status at 0 even though the CSV summary line already said FAIL.
 		if (graphObjList.size() < 2 && !m_enableScheduleGraph) {
 			status = vxProcessGraph(graphObjList[0]);
-			if (status != VX_SUCCESS && status != VX_ERROR_GRAPH_ABANDONED)
-				ReportError("ERROR: vxScheduleGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex], status, ovxEnum2Name(status));
+			if (status != VX_SUCCESS)
+				ReportError("ERROR: vxProcessGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex], status, ovxEnum2Name(status));
 		}
 		else {
 			// schedule all graph
@@ -416,22 +421,11 @@ int CVxEngine::ProcessGraph(std::vector<const char *> * graphNameList, size_t be
 					ReportError("ERROR: vxScheduleGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex+i], status, ovxEnum2Name(status));
 			}
 			// wait for all graphs to complete
-			bool abandoned = false;
 			for (size_t i = 0; i < graphObjList.size(); i++) {
 				status = vxWaitGraph(graphObjList[i]);
-				if (status == VX_ERROR_GRAPH_ABANDONED)
-					abandoned = true;
-				else if (status)
-					ReportError("ERROR: vxScheduleGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex + i], status, ovxEnum2Name(status));
+				if (status)
+					ReportError("ERROR: vxWaitGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex + i], status, ovxEnum2Name(status));
 			}
-			if (abandoned)
-				status = VX_ERROR_GRAPH_ABANDONED;
-		}
-		if (status == VX_ERROR_GRAPH_ABANDONED) {
-#if _DEBUG
-			printf("WARNING: graph aborted with VX_ERROR_GRAPH_ABANDONED\n");
-#endif
-			break; // don't report graph abandoned as an error
 		}
 		if (status < 0) throw - 1;
 		// get frame level performance measurements
@@ -1142,6 +1136,10 @@ int CVxEngine::BuildAndProcessGraph(int level, char * graphScript, bool importMo
 int CVxEngine::Shell(int level, FILE * fp)
 {
 	char line[4096];
+	// A failed command does not end the shell, so that an interactive session
+	// can carry on, but it is remembered so that the process exit status still
+	// reports the failure once the shell ends (on 'exit' or end of input).
+	int shellStatus = 0;
 	if (!fp) { printf("%% "); fflush(stdout); }
 	while (fgets(line, sizeof(line) - 1, fp ? fp : stdin) != nullptr) {
 		strcpy(line, RemoveWhiteSpacesAndComment(line));
@@ -1152,15 +1150,16 @@ int CVxEngine::Shell(int level, FILE * fp)
 		catch (int code) {
 			if (code >= 0)
 				throw code;
+			shellStatus = code;
 		}
 		fflush(stdout);
 		if (status == BUILD_GRAPH_FAILURE)
 			return -1;
 		else if (status == BUILD_GRAPH_EXIT)
-			return 0;
+			return shellStatus;
 		if (!fp) { printf("%% "); fflush(stdout); }
 	}
-	return 0;
+	return shellStatus;
 }
 
 int CVxEngine::SyncFrame(int frameNumber)

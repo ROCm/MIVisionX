@@ -420,12 +420,22 @@ int CVxEngine::ProcessGraph(std::vector<const char *> * graphNameList, size_t be
 				if (status)
 					ReportError("ERROR: vxScheduleGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex+i], status, ovxEnum2Name(status));
 			}
-			// wait for all graphs to complete
+			// wait for all graphs to complete. A failure is remembered rather
+			// than reported at once, so that every scheduled graph is drained
+			// before the error is thrown: a shell session resumes accepting
+			// commands after the throw, and those commands must not touch data
+			// that a still-running graph is working on.
+			vx_status firstFailure = VX_SUCCESS;
+			size_t firstFailureIndex = 0;
 			for (size_t i = 0; i < graphObjList.size(); i++) {
 				status = vxWaitGraph(graphObjList[i]);
-				if (status)
-					ReportError("ERROR: vxWaitGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex + i], status, ovxEnum2Name(status));
+				if (status && firstFailure == VX_SUCCESS) {
+					firstFailure = status;
+					firstFailureIndex = i;
+				}
 			}
+			if (firstFailure != VX_SUCCESS)
+				ReportError("ERROR: vxWaitGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex + firstFailureIndex], firstFailure, ovxEnum2Name(firstFailure));
 		}
 		if (status < 0) throw - 1;
 		// get frame level performance measurements

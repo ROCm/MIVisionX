@@ -50,7 +50,7 @@ concurrency:
 # ---------------------------------------------------------------------------
 # Runner & container assignment
 #
-#   All jobs use group: linux-shark39-runner-group, which serves RDNA3+ GPUs
+#   All jobs use group: linux-runner-group, which serves RDNA3+ GPUs
 #   (gfx1100 / gfx1201) and contains no gfx1030 runners. GitHub schedules each
 #   job on whichever scaleset runner in the group is available first, so CI is
 #   not blocked when one runner is offline or busy.
@@ -70,10 +70,10 @@ concurrency:
 # mivisionx/ubuntu-24.04:rocm-20260818 is a multi-arch ROCm 10.1 (nightly
 # 20260818) stack (amdclang++, HIP runtime, rocminfo) with device support for
 # all supported GPU archs, so it works on whichever runner the job lands on.
-# Multi-arch is required because the shark42 group hands out either gfx1100 or
+# Multi-arch is required because the runner group hands out either gfx1100 or
 # gfx1201, and a single-family image would fail on the other arch.
 #
-# Runner group: linux-shark39-runner-group (RDNA3+ GPUs gfx1100 / gfx1201;
+# Runner group: linux-runner-group (RDNA3+ GPUs gfx1100 / gfx1201;
 # never hands out gfx1030).
 #
 # HIP_VISIBLE_DEVICES: the runner sets both ROCR_VISIBLE_DEVICES and
@@ -98,7 +98,7 @@ jobs:
   build-hip:
     name: Build AMD OpenVX (HIP, Release)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -143,7 +143,7 @@ jobs:
     name: Build AMD OpenVX (HIP, Release, main)
     if: github.event_name == 'pull_request'
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -193,7 +193,7 @@ jobs:
   build-hip-debug:
     name: Build AMD OpenVX (HIP, Debug + Coverage)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -216,7 +216,7 @@ jobs:
       - name: Build and install AMD OpenVX (HIP, Debug + Coverage)
         run: |
           mkdir build && cd build
-          # Build device code only for the archs the shark42 group runs on
+          # Build device code only for the archs the runner group runs on
           # (gfx1100 / gfx1201). The default fat binary covers ~14 archs, which
           # is what bloats the debug artifact (and its download in every test
           # job); limiting to the runner archs shrinks it substantially.
@@ -338,7 +338,7 @@ jobs:
     name: Perf gate HIP (PR vs main)
     if: github.event_name == 'pull_request'
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -528,7 +528,7 @@ jobs:
   baseline-hip:
     name: Baseline (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -578,7 +578,7 @@ jobs:
   graph-hip:
     name: Graph (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -627,7 +627,7 @@ jobs:
   data-objects-hip:
     name: Data objects (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -676,7 +676,7 @@ jobs:
   image-ops-hip:
     name: Image ops (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -725,7 +725,7 @@ jobs:
   vision-color-hip:
     name: Vision color (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -774,7 +774,7 @@ jobs:
   vision-filters-hip:
     name: Vision filters (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -823,7 +823,7 @@ jobs:
   vision-arithmetic-hip:
     name: Vision arithmetic (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -872,7 +872,7 @@ jobs:
   vision-geometric-hip:
     name: Vision geometric (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -921,7 +921,7 @@ jobs:
   vision-features-hip:
     name: Vision features (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -970,7 +970,7 @@ jobs:
   vision-statistics-hip:
     name: Vision statistics (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -1019,7 +1019,7 @@ jobs:
   vision-pyramid-hip:
     name: Vision pyramid (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -1068,7 +1068,7 @@ jobs:
   pipelining-hip:
     name: KHR EXT - Pipelining (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -1111,7 +1111,7 @@ jobs:
   streaming-hip:
     name: KHR EXT - Streaming (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -1156,7 +1156,7 @@ jobs:
   api-tests-hip:
     name: API tests (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -1236,7 +1236,7 @@ jobs:
   gdf-tests-hip:
     name: GDF tests (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -1294,7 +1294,7 @@ jobs:
   vision-tests-hip:
     name: Vision node tests (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -1370,7 +1370,7 @@ jobs:
   benchmark-hip:
     name: Release OpenVX vs OpenCV benchmark (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -1624,7 +1624,7 @@ jobs:
   coverage-summary-hip:
     name: Code coverage summary (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri

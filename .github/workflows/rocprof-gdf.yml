@@ -106,7 +106,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -146,7 +146,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -194,7 +194,7 @@ jobs:
   rocprof-gdf-cpu:
     name: Profile GDF tests (CPU)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri
@@ -240,7 +240,7 @@ jobs:
   rocprof-gdf-hip:
     name: Profile GDF tests (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: linux-runner-group
     container:
       image: mivisionx/ubuntu-24.04:rocm-20260818
       options: --device /dev/kfd --device /dev/dri

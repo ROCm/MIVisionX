@@ -34,6 +34,11 @@ enum {
 	BUILD_GRAPH_EXIT = 2,
 	BUILD_GRAPH_ABORT = 3,
 	BUILD_GRAPH_FAILURE = -1,
+	// Returned by ProcessGraph() when the graph failed to verify, process or
+	// complete on the current target (e.g. an unsupported GPU whose kernels
+	// fail to launch). Propagated up so runvx can exit non-zero instead of
+	// silently succeeding (#1926).
+	BUILD_GRAPH_PROCESS_FAILED = -2,
 };
 
 void RemoveVirtualKeywordFromParamDescription(std::string& paramDesc)
@@ -308,8 +313,14 @@ int CVxEngine::ProcessGraph(std::vector<const char *> * graphNameList, size_t be
 	if (!graphNameList && !m_graphVerified)
 	{ // verify the graph
 		vx_status status = vxVerifyGraph(m_graph); fflush(stdout);
-		if (status != VX_SUCCESS)
+		if (status != VX_SUCCESS) {
+			// Report the failure and mark the run as failed instead of
+			// throwing: the caller must see a non-zero status so that runvx
+			// exits non-zero when the graph cannot be verified on the
+			// current target (e.g. an unsupported GPU) (#1926).
 			ReportError("ERROR: vxVerifyGraph(graph) failed (%d:%s)\n", status, ovxEnum2Name(status));
+			return BUILD_GRAPH_PROCESS_FAILED;
+		}
 
 		// mark that graph has been verified
 		m_graphVerified = true;
@@ -405,24 +416,36 @@ int CVxEngine::ProcessGraph(std::vector<const char *> * graphNameList, size_t be
 		// execute graph for current frame
 		if (graphObjList.size() < 2 && !m_enableScheduleGraph) {
 			status = vxProcessGraph(graphObjList[0]);
-			if (status != VX_SUCCESS && status != VX_ERROR_GRAPH_ABANDONED)
-				ReportError("ERROR: vxScheduleGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex], status, ovxEnum2Name(status));
+			if (status != VX_SUCCESS && status != VX_ERROR_GRAPH_ABANDONED) {
+				// A failed process (e.g. kernels that cannot launch on the
+				// current GPU) must not be reported as success (#1926).
+				ReportError("ERROR: vxProcessGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex], status, ovxEnum2Name(status));
+				return BUILD_GRAPH_PROCESS_FAILED;
+			}
 		}
 		else {
 			// schedule all graph
+			bool scheduleFailed = false;
 			for (size_t i = 0; i < graphObjList.size(); i++) {
 				status = vxScheduleGraph(graphObjList[i]);
-				if (status)
+				if (status) {
 					ReportError("ERROR: vxScheduleGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex+i], status, ovxEnum2Name(status));
+					scheduleFailed = true;
+					break;
+				}
 			}
+			if (scheduleFailed)
+				return BUILD_GRAPH_PROCESS_FAILED;
 			// wait for all graphs to complete
 			bool abandoned = false;
 			for (size_t i = 0; i < graphObjList.size(); i++) {
 				status = vxWaitGraph(graphObjList[i]);
 				if (status == VX_ERROR_GRAPH_ABANDONED)
 					abandoned = true;
-				else if (status)
-					ReportError("ERROR: vxScheduleGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex + i], status, ovxEnum2Name(status));
+				else if (status) {
+					ReportError("ERROR: vxWaitGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex + i], status, ovxEnum2Name(status));
+					return BUILD_GRAPH_PROCESS_FAILED;
+				}
 			}
 			if (abandoned)
 				status = VX_ERROR_GRAPH_ABANDONED;
@@ -1133,8 +1156,9 @@ int CVxEngine::BuildAndProcessGraph(int level, char * graphScript, bool importMo
 
 	// process the graph, if there are some non-processed statements pending
 	if (!importMode && !m_numGraphProcessed) {
-		if (ProcessGraph() < 0)
-			return -1;
+		int processStatus = ProcessGraph();
+		if (processStatus < 0)
+			return (processStatus == BUILD_GRAPH_PROCESS_FAILED) ? BUILD_GRAPH_PROCESS_FAILED : -1;
 	}
 	return 0;
 }

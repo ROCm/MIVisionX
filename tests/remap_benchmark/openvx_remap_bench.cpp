@@ -1,15 +1,18 @@
 // openvx_remap_bench.cpp
 // Benchmark OpenVX remap (CPU/GPU) against threaded OpenCV remap.
-// Build CPU:
-//   g++ -O3 -std=c++17 -fopenmp -I/home/kiriti/.openclaw/workspace/MIVisionX/amd_openvx/openvx/include \
-//       openvx_remap_bench.cpp -L/home/kiriti/.openclaw/workspace/MIVisionX/build-local-cpu/lib -lopenvx \
-//       -Wl,-rpath,/home/kiriti/.openclaw/workspace/MIVisionX/build-local-cpu/lib \
-//       $(pkg-config --cflags --libs opencv4) -o openvx_remap_bench_cpu
-// Build HIP:
-//   g++ -O3 -std=c++17 -fopenmp -I/home/kiriti/.openclaw/workspace/MIVisionX/amd_openvx/openvx/include \
-//       openvx_remap_bench.cpp -L/home/kiriti/.openclaw/workspace/MIVisionX/build-local-hip/lib -lopenvx \
-//       -Wl,-rpath,/home/kiriti/.openclaw/workspace/MIVisionX/build-local-hip/lib \
-//       $(pkg-config --cflags --libs opencv4) -o openvx_remap_bench_hip
+// Build against a MIVisionX source checkout and build directory. Set
+// MIVISIONX_SRC to the checkout and MIVISIONX_BUILD to the build directory of
+// the backend you want to measure (a -DGPU_SUPPORT=OFF build for CPU, a
+// -DBACKEND=HIP build for HIP); the source is the same for both:
+//   g++ -O3 -std=c++17 -fopenmp -I${MIVISIONX_SRC}/amd_openvx/openvx/include \
+//       openvx_remap_bench.cpp -L${MIVISIONX_BUILD}/lib -lopenvx \
+//       -Wl,-rpath,${MIVISIONX_BUILD}/lib \
+//       $(pkg-config --cflags --libs opencv4) -o openvx_remap_bench
+// Or against an installed MIVisionX (headers under include/mivisionx):
+//   g++ -O3 -std=c++17 -fopenmp -I${ROCM_PATH:-/opt/rocm}/include/mivisionx \
+//       openvx_remap_bench.cpp -L${ROCM_PATH:-/opt/rocm}/lib -lopenvx \
+//       -Wl,-rpath,${ROCM_PATH:-/opt/rocm}/lib \
+//       $(pkg-config --cflags --libs opencv4) -o openvx_remap_bench
 #include <VX/vx.h>
 #include <VX/vx_compatibility.h>
 #include <algorithm>

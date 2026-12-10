@@ -25,6 +25,7 @@ The full documentation for MIVisionX is available at [https://rocm.docs.amd.com/
 
 ### Changed
 * README and sub-library documentation updated to explicitly state OpenVX **1.3.2** conformance throughout; spec links updated to the 1.3.2 URL
+* README restructured: quick start, components table, CMake options and runtime environment variable tables, supported GPU targets, CI and version badges, corrected install guidance (4.0.0 is source-only; the ROCm 7.2.x packages are 3.6.0), unpinned ROCm doc links, and the `adas_pipeline` app
 
 ## MIVisionX 4.0.0
 

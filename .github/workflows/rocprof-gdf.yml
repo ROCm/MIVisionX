@@ -106,9 +106,9 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on:
-      group: linux-shark39-runner-group
+      group: blr-gfx1150-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -146,9 +146,9 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on:
-      group: linux-shark39-runner-group
+      group: blr-gfx1150-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -170,7 +170,7 @@ jobs:
           mkdir build && cd build
           cmake .. \
             -DBACKEND=HIP \
-            -DGPU_TARGETS="gfx1100;gfx1201" \
+            -DGPU_TARGETS="gfx1100;gfx1150;gfx1153;gfx1201" \
             -DMIVISIONX_ENABLE_ROCPROF=ON \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER="${ROCM_PATH}/bin/amdclang" \
@@ -194,9 +194,9 @@ jobs:
   rocprof-gdf-cpu:
     name: Profile GDF tests (CPU)
     runs-on:
-      group: linux-shark39-runner-group
+      group: blr-gfx1150-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-rocprof-cpu
     steps:
@@ -240,9 +240,9 @@ jobs:
   rocprof-gdf-hip:
     name: Profile GDF tests (HIP)
     runs-on:
-      group: linux-shark39-runner-group
+      group: blr-gfx1150-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-rocprof-hip
     steps:

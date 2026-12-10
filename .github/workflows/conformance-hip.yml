@@ -50,12 +50,13 @@ concurrency:
 # ---------------------------------------------------------------------------
 # Runner & container assignment
 #
-#   All jobs use group: linux-runner-group, which serves RDNA3+ GPUs
-#   (gfx1100 / gfx1201) and contains no gfx1030 runners. GitHub schedules each
-#   job on whichever scaleset runner in the group is available first, so CI is
-#   not blocked when one runner is offline or busy.
+#   All jobs use group: linux-runner-group, a shared pool of self-hosted
+#   runners with RDNA3 / RDNA3.5 / RDNA4 GPUs (gfx1100, gfx1153 and gfx1201
+#   observed; no gfx1030 runners). GitHub schedules each job on whichever
+#   scaleset runner in the group is available first, so CI is not blocked when
+#   one runner is offline or busy.
 #
-# Both runners use controller-mode:docker, meaning each job runs inside an
+# The runners use controller-mode:docker, meaning each job runs inside an
 # ephemeral Docker container launched by the runner controller.  The
 # container: block below passes the AMD GPU devices required for ROCm/HIP
 # execution:
@@ -64,17 +65,21 @@ concurrency:
 #   --device /dev/dri       DRI render nodes (renderD*)
 #
 # The container runs as root, so it already has access to these devices —
-# no --group-add video/render is needed (and the mivisionx image lacks the
-# render group name, which would make docker start fail on --group-add render).
+# no --group-add video/render is needed.
 #
-# mivisionx/ubuntu-24.04:rocm-20260818 is a multi-arch ROCm 10.1 (nightly
-# 20260818) stack (amdclang++, HIP runtime, rocminfo) with device support for
-# all supported GPU archs, so it works on whichever runner the job lands on.
-# Multi-arch is required because the runner group hands out either gfx1100 or
-# gfx1201, and a single-family image would fail on the other arch.
+# rocm/dev-ubuntu-24.04:10.2.0-full is AMD's public ROCm 10.2.0 image. It
+# installs the multi-arch Core SDK metapackages (amdrocm10.2 and
+# amdrocm-core-sdk10.2), which provide amdclang++, the HIP runtime, rocminfo,
+# amd-smi, RPP (for vx_rpp), rocprofiler/roctx and llvm-cov/llvm-profdata,
+# with device code for every supported GPU arch, so it works on whichever
+# runner the job lands on. The image ships no build tools beyond the ROCm
+# stack, so each job apt-installs cmake/git/python3 itself (see the
+# "Install ... dependencies" steps).
 #
-# Runner group: linux-runner-group (RDNA3+ GPUs gfx1100 / gfx1201;
-# never hands out gfx1030).
+# GPU_TARGETS: the builds compile device code only for the archs the runner
+# group hands out (gfx1100;gfx1201;gfx1153). A job that lands on a GPU whose
+# arch is missing from that list fails at vxVerifyGraph with hipErrorNoBinaryForGpu,
+# so extend the list when a new runner family joins the group.
 #
 # HIP_VISIBLE_DEVICES: the runner sets both ROCR_VISIBLE_DEVICES and
 # HIP_VISIBLE_DEVICES to the same host GPU index. These stack -- ROCR filters
@@ -100,7 +105,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,7 +128,7 @@ jobs:
           mkdir build && cd build
           cmake .. \
             -DBACKEND=HIP \
-            -DGPU_TARGETS="gfx1100;gfx1201" \
+            -DGPU_TARGETS="gfx1100;gfx1201;gfx1153" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER="${ROCM_PATH}/bin/amdclang" \
             -DCMAKE_CXX_COMPILER="${ROCM_PATH}/bin/amdclang++"
@@ -145,7 +150,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     steps:
       - name: Checkout merge target ref
@@ -172,7 +177,7 @@ jobs:
           mkdir build && cd build
           cmake .. \
             -DBACKEND=HIP \
-            -DGPU_TARGETS="gfx1100;gfx1201" \
+            -DGPU_TARGETS="gfx1100;gfx1201;gfx1153" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER="${ROCM_PATH}/bin/amdclang" \
             -DCMAKE_CXX_COMPILER="${ROCM_PATH}/bin/amdclang++"
@@ -195,7 +200,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -216,13 +221,13 @@ jobs:
       - name: Build and install AMD OpenVX (HIP, Debug + Coverage)
         run: |
           mkdir build && cd build
-          # Build device code only for the archs the runner group runs on
-          # (gfx1100 / gfx1201). The default fat binary covers ~14 archs, which
+          # Build device code only for the archs the runner group hands out
+          # (gfx1100 / gfx1201 / gfx1153). The default fat binary covers ~16 archs, which
           # is what bloats the debug artifact (and its download in every test
           # job); limiting to the runner archs shrinks it substantially.
           cmake .. \
             -DBACKEND=HIP \
-            -DGPU_TARGETS="gfx1100;gfx1201" \
+            -DGPU_TARGETS="gfx1100;gfx1201;gfx1153" \
             -DCODE_COVERAGE=ON \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER="${ROCM_PATH}/bin/amdclang" \
@@ -340,7 +345,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     env:
       # 40 vision kernels with a stable 1:1 GPU implementation — excludes
@@ -530,7 +535,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -580,7 +585,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -629,7 +634,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -678,7 +683,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -727,7 +732,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -776,7 +781,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -825,7 +830,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -874,7 +879,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -923,7 +928,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -972,7 +977,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -1021,7 +1026,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -1070,7 +1075,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -1113,7 +1118,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -1158,7 +1163,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -1238,7 +1243,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -1296,7 +1301,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     needs: build-hip-debug
     steps:
@@ -1372,7 +1377,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     env:
       # 40 vision kernels with a stable 1:1 GPU implementation compared apples-
@@ -1626,7 +1631,7 @@ jobs:
     runs-on:
       group: linux-runner-group
     container:
-      image: mivisionx/ubuntu-24.04:rocm-20260818
+      image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
     if: always() && needs.build-hip-debug.result == 'success'
     needs:

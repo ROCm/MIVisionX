@@ -22,7 +22,9 @@ from datetime import datetime
 from subprocess import Popen, PIPE
 import argparse
 import os
+import shlex
 import shutil
+import subprocess
 import sys
 import platform
 
@@ -457,16 +459,61 @@ cwd = os.getcwd()
 # OpenVX Performance Tests
 print("\nrunVisionTests - OpenVX Node Performance\n")
 outputDirectory = 'openvx_node_results'
-if not os.path.exists(outputDirectory):
-    os.makedirs(outputDirectory)
-else:
-    shutil.rmtree(outputDirectory)
-    os.makedirs(outputDirectory)
+os.makedirs(outputDirectory, exist_ok=True)
+# Only remove the two files this script itself ever writes here, so a pre-existing
+# directory (e.g. a user's own files, or just last run's results) is never wiped
+# wholesale (#1802). A fresh log/report still starts each run.
+for ownedFile in ('nodePerformanceOutput.log', 'nodePerformance.md'):
+    ownedPath = os.path.join(outputDirectory, ownedFile)
+    if os.path.exists(ownedPath):
+        os.remove(ownedPath)
 
 # Option A - All cases / single case with GPU profiling
 
 nodeList = []
 case_num_list = []
+
+# Cases that fail by design at a given image size. A listed case that fails is
+# tolerated, one that passes is only noted, and anything else that fails fails
+# the run. Delete an entry when the case starts passing.
+EXPECTED_FAILURES = {
+    # 5x3: the 4:2:0 and 4:2:2 formats need even dimensions and reject odd ones
+    # with VX_ERROR_INVALID_DIMENSION; ScaleGaussianHalf 5x5 and ScaleUp2x2
+    # reject an image this small.
+    (5, 3): (
+        'ChannelExtract_U8_U16_Pos0',
+        'ChannelExtract_U8_U16_Pos1',
+        'ChannelExtract_U8_U32_Pos0_UYVY',
+        'ChannelExtract_U8_U32_Pos1_YUYV',
+        'ChannelExtract_U8_U32_Pos2_UYVY',
+        'ChannelExtract_U8_U32_Pos3_YUYV',
+        'ColorConvert_IYUV_RGB',
+        'ColorConvert_IYUV_RGBX',
+        'ColorConvert_NV12_RGB',
+        'ColorConvert_NV12_RGBX',
+        'ColorConvert_RGBX_IYUV',
+        'ColorConvert_RGBX_NV12',
+        'ColorConvert_RGBX_NV21',
+        'ColorConvert_RGBX_UYVY',
+        'ColorConvert_RGBX_YUYV',
+        'ColorConvert_RGB_IYUV',
+        'ColorConvert_RGB_NV12',
+        'ColorConvert_RGB_NV21',
+        'ColorConvert_RGB_UYVY',
+        'ColorConvert_RGB_YUYV',
+        'FormatConvert_IUV_UV12',
+        'FormatConvert_IYUV_UYVY',
+        'FormatConvert_IYUV_YUYV',
+        'FormatConvert_NV12_UYVY',
+        'FormatConvert_NV12_YUYV',
+        'FormatConvert_UV12_IUV',
+        'FormatConvert_UV_UV12',
+        'ScaleGaussianHalf_U8_U8_5x5',
+        'ScaleUp2x2_U8_U8',
+    ),
+}
+failedCases = []
+unexpectedlyPassed = []
 
 
 def multiCaseProfilerOCL(nodeList, case_num_list):
@@ -475,7 +522,7 @@ def multiCaseProfilerOCL(nodeList, case_num_list):
         echo1 = 'Running OpenVX Node - '+nodeName
         os.system('echo '+echo1 +  # nosec B605 - internal benchmark harness, fixed command strings
                 ' | tee -a openvx_node_results/nodePerformanceOutput.log')
-        os.system('mkdir '+cwd+'/rocprof_vision_tests_outputs/case_'+str(i+1))  # nosec B605 - internal benchmark harness, fixed command strings
+        os.makedirs(os.path.join(cwd, 'rocprof_vision_tests_outputs', 'case_'+str(i+1)), exist_ok=True)
         if perfCounters == "YES":
             print('rocprof -i rocprof_counters.txt -o "rocprof_vision_tests_outputs/case_'+str(i+1)+'/output_case_'+str(i+1)+'.csv" --basenames on --timestamp on --stats '+RunVXapp+' -frames:'+str(numFrames)+' -affinity:' +
                 hardwareMode+' -dump-profile node '+nodeFormat)
@@ -515,8 +562,10 @@ def multiCaseProfilerOCL(nodeList, case_num_list):
             continue
 
     new_file.close()
-    os.system('chown $USER:$USER '+RESULTS_DIR +  # nosec B605 - internal benchmark harness, fixed command strings
-            '/consolidated_results.stats.csv')
+    try:
+        os.chown(os.path.join(RESULTS_DIR, 'consolidated_results.stats.csv'), os.getuid(), os.getgid())
+    except OSError:
+        pass
 
     try:
         import pandas as pd
@@ -538,7 +587,7 @@ def multiCaseProfilerHIP(nodeList, case_num_list):
         echo1 = 'Running OpenVX Node - '+nodeName
         os.system('echo '+echo1 +  # nosec B605 - internal benchmark harness, fixed command strings
                 ' | tee -a openvx_node_results/nodePerformanceOutput.log')
-        os.system('mkdir '+cwd+'/rocprof_vision_tests_outputs/case_'+str(i+1))  # nosec B605 - internal benchmark harness, fixed command strings
+        os.makedirs(os.path.join(cwd, 'rocprof_vision_tests_outputs', 'case_'+str(i+1)), exist_ok=True)
         if perfCounters == "YES":
             print('rocprof -i rocprof_counters.txt -o "rocprof_vision_tests_outputs/case_'+str(i+1)+'/output_case_'+str(i+1)+'.csv" --basenames on --timestamp on --stats  '+RunVXapp+' -frames:'+str(numFrames)+' -affinity:' +
                 hardwareMode+' -dump-profile node '+nodeFormat)
@@ -577,8 +626,10 @@ def multiCaseProfilerHIP(nodeList, case_num_list):
             continue
 
     new_file.close()
-    os.system('chown $USER:$USER '+RESULTS_DIR +  # nosec B605 - internal benchmark harness, fixed command strings
-            '/consolidated_results.stats.csv')
+    try:
+        os.chown(os.path.join(RESULTS_DIR, 'consolidated_results.stats.csv'), os.getuid(), os.getgid())
+    except OSError:
+        pass
 
     try:
         import pandas as pd
@@ -605,8 +656,8 @@ else:
 
 if profilingOption == "YES":
 
-    os.system('rm -rvf '+cwd+'/rocprof_vision_tests_outputs')  # nosec B605 - internal benchmark harness, fixed command strings
-    os.system('mkdir '+cwd+'/rocprof_vision_tests_outputs')  # nosec B605 - internal benchmark harness, fixed command strings
+    shutil.rmtree(os.path.join(cwd, 'rocprof_vision_tests_outputs'), ignore_errors=True)
+    os.makedirs(os.path.join(cwd, 'rocprof_vision_tests_outputs'), exist_ok=True)
 
     if backendType == "OCL":
         multiCaseProfilerOCL(nodeList=nodeList, case_num_list=case_num_list)
@@ -615,16 +666,32 @@ if profilingOption == "YES":
 
 # Option B - All cases / single case without GPU profiling
 else:
-    for i in nodeList:
-        nodeName, nodeFormat = openvxNodes[i]
-        echo1 = 'Running OpenVX Node - '+str(i+1)+':'+nodeName
-        os.system('echo '+echo1 +  # nosec B605 - internal benchmark harness, fixed command strings
-                ' | tee -a openvx_node_results/nodePerformanceOutput.log')
-        print(RunVXapp+' -frames:'+str(numFrames)+' -affinity:' +
-            hardwareMode+' -dump-gdf -dump-profile node '+nodeFormat)
-        os.system(RunVXapp+' -frames:'+str(numFrames)+' -affinity:'+hardwareMode +  # nosec B605 - internal benchmark harness, fixed command strings
-                ' -dump-gdf -dump-profile node '+nodeFormat+' | tee -a openvx_node_results/nodePerformanceOutput.log')
-        print("\n")
+    # Run over an argument list so the exit code survives. The log keeps the shape
+    # the awk post-processor below depends on: the 'Running OpenVX Node - N:name'
+    # marker interleaved with runvx's own 'CPU,GRAPH'/'GPU,GRAPH' lines, in order.
+    expected = EXPECTED_FAILURES.get((width, height), ())
+    with open('openvx_node_results/nodePerformanceOutput.log', 'a') as logFile:
+        for i in nodeList:
+            nodeName, nodeFormat = openvxNodes[i]
+            echo1 = 'Running OpenVX Node - '+str(i+1)+':'+nodeName
+            print(echo1)
+            logFile.write(echo1+'\n')
+            runvxCmd = [RunVXapp, '-frames:'+str(numFrames), '-affinity:'+hardwareMode,
+                        '-dump-gdf', '-dump-profile', 'node'] + shlex.split(nodeFormat)
+            print(' '.join(runvxCmd))
+            completed = subprocess.run(runvxCmd, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, text=True, check=False)
+            print(completed.stdout, end='')
+            logFile.write(completed.stdout)
+            logFile.flush()
+            if completed.returncode != 0:
+                if nodeName in expected:
+                    print('EXPECTED FAILURE: '+nodeName+' exit '+str(completed.returncode))
+                else:
+                    failedCases.append(nodeName+' (exit '+str(completed.returncode)+')')
+            elif nodeName in expected:
+                unexpectedlyPassed.append(nodeName)
+            print("\n")
     orig_stdout = sys.stdout
     sys.stdout = open('openvx_node_results/nodePerformance.md', 'a')
     echo_1 = '| OpenVX Node                             |Frames Count| tmp (ms) | avg (ms) | min (ms) | max (ms) |'
@@ -720,4 +787,15 @@ else:
         reportFileDir = os.path.abspath(reportFilename)
         print("\nSTATUS: Output Report File - "+reportFileDir)
 
+if unexpectedlyPassed:
+    print("\nNOTE: %d case(s) listed as expected failures at %dx%d passed: %s"
+          % (len(unexpectedlyPassed), width, height, ', '.join(unexpectedlyPassed)))
+
 print("\nrunVisionTests.py completed - V:"+__version__+"\n")
+
+if failedCases:
+    print("ERROR: %d of %d runvx case(s) failed at %dx%d on %s:"
+          % (len(failedCases), len(nodeList), width, height, hardwareMode))
+    for case in failedCases:
+        print("    "+case)
+    sys.exit(len(failedCases))

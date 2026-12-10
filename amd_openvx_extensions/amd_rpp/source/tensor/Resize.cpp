@@ -32,6 +32,7 @@ struct ResizeLocalData {
     RpptDescPtr pSrcDesc;
     RpptDescPtr pDstDesc;
     RpptROI *pSrcRoi;
+    RpptROI *pSrcRoiFrames;
     RpptRoiType roiType;
     vxTensorLayout inputLayout;
     vxTensorLayout outputLayout;
@@ -64,13 +65,15 @@ static vx_status VX_CALLBACK refreshResize(vx_node node, const vx_reference *par
     data->pSrcRoi = reinterpret_cast<RpptROI *>(roi_tensor_ptr);
     if (data->inputLayout == vxTensorLayout::VX_NFHWC || data->inputLayout == vxTensorLayout::VX_NFCHW) {
         unsigned num_of_frames = data->inputTensorDims[1]; // Num of frames 'F'
+        STATUS_ERROR_CHECK(allocRoiFrames(data->deviceType, &data->pSrcRoiFrames, data->inputTensorDims[0] * num_of_frames));
         for (int n = data->inputTensorDims[0] - 1; n >= 0; n--) {
             unsigned index = n * num_of_frames;
             for (unsigned f = 0; f < num_of_frames; f++) {
                 data->pDstImgSize[index + f] = data->pDstImgSize[n];
-                data->pSrcRoi[index + f].xywhROI = data->pSrcRoi[n].xywhROI;
+                data->pSrcRoiFrames[index + f].xywhROI = data->pSrcRoi[n].xywhROI;
             }
         }
+        data->pSrcRoi = data->pSrcRoiFrames;
     }
     return status;
 }
@@ -166,10 +169,13 @@ static vx_status VX_CALLBACK initializeResize(vx_node node, const vx_reference *
     fillDescriptionPtrfromDims(data->pDstDesc, data->outputLayout, data->outputTensorDims);
 
 #if ENABLE_HIP
-    CHECK_HIP_RETURN_STATUS(hipHostMalloc(&data->pDstImgSize, data->pSrcDesc->n * sizeof(RpptImagePatch)));
-#else
-    data->pDstImgSize = new RpptImagePatch[data->pSrcDesc->n];
-#endif    
+    if (data->deviceType == AGO_TARGET_AFFINITY_GPU) {
+        CHECK_HIP_RETURN_STATUS(hipHostMalloc(&data->pDstImgSize, data->pSrcDesc->n * sizeof(RpptImagePatch)));
+    } else
+#endif
+    {
+        data->pDstImgSize = new RpptImagePatch[data->pSrcDesc->n];
+    }
     data->pResizeWidth = new vx_uint32[data->pSrcDesc->n];
     data->pResizeHeight = new vx_uint32[data->pSrcDesc->n];
     refreshResize(node, parameters, num, data);
@@ -184,13 +190,17 @@ static vx_status VX_CALLBACK uninitializeResize(vx_node node, const vx_reference
     delete[] data->pResizeWidth;
     delete[] data->pResizeHeight;
 #if ENABLE_HIP
-    if (data->pDstImgSize != nullptr)  CHECK_HIP_RETURN_STATUS(hipHostFree(data->pDstImgSize));
-#else
-    delete[] data->pDstImgSize;
+    if (data->deviceType == AGO_TARGET_AFFINITY_GPU) {
+        if (data->pDstImgSize != nullptr) CHECK_HIP_RETURN_STATUS(hipHostFree(data->pDstImgSize));
+    } else
 #endif
+    {
+        delete[] data->pDstImgSize;
+    }
     delete data->pSrcDesc;
     delete data->pDstDesc;
     STATUS_ERROR_CHECK(releaseRPPHandle(node, data->handle, data->deviceType));
+    freeRoiFrames(data->deviceType, data->pSrcRoiFrames);
     delete data;
     return VX_SUCCESS;
 }

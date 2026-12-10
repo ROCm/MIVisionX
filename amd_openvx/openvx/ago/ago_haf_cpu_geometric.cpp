@@ -22,6 +22,8 @@ THE SOFTWARE.
 
 
 #include "ago_internal.h"
+#include <algorithm>
+#include <vector>
 
 //=======================================
 //				Types
@@ -3718,6 +3720,19 @@ vx_uint32     srcImageStrideInBytes
 	return AGO_SUCCESS;
 }
 
+// Map an AREA output coordinate to the first source coordinate it covers.
+//
+// The general path below builds its Xmap/Ymap by *rounding*
+// ((pos + FP_ROUND) >> FP_BITS), which turns the -0.5 offset the AREA scale
+// matrix carries (agoKernel_ScaleImage_U8_U8_Area) back into pos * scale. The
+// 1:1 and 2:1 fast paths used a plain (int) cast instead, which truncates
+// toward zero: (int)(-0.5f + 2) is 1, not 2, so every output row but the first
+// was built from the source rows one above the correct pair.
+static inline int agoAreaFirstSrcCoord(float offset, int pos)
+{
+	return (int)floorf(offset + (float)pos + 0.5f);
+}
+
 int HafCpu_ScaleImage_U8_U8_Area
 (
 vx_uint32            dstWidth,
@@ -3737,7 +3752,7 @@ ago_scale_matrix_t * matrix
 		// no scaling. Just do a copy from src to dst
 		for (unsigned int y = 0; y < dstHeight; y++)
 		{
-			vx_uint8 *pSrc = pSrcImage + (int)(matrix->yoffset+y)*srcImageStrideInBytes + (int)matrix->xoffset;
+			vx_uint8 *pSrc = pSrcImage + agoAreaFirstSrcCoord(matrix->yoffset, y)*srcImageStrideInBytes + agoAreaFirstSrcCoord(matrix->xoffset, 0);
 			// clamp to boundary
 			if (pSrc < pSrcImage) pSrc = pSrcImage;
 			if (pSrc > pSrcB) pSrc = pSrcB;
@@ -3765,7 +3780,7 @@ ago_scale_matrix_t * matrix
 		// 2x2 image scaling
 		for (unsigned int y = 0; y < dstHeight; y++)
 		{
-			vx_uint8 *S0 = pSrcImage + (int)(matrix->yoffset+(y*2))*srcImageStrideInBytes + (int)(matrix->xoffset);
+			vx_uint8 *S0 = pSrcImage + agoAreaFirstSrcCoord(matrix->yoffset, y*2)*srcImageStrideInBytes + agoAreaFirstSrcCoord(matrix->xoffset, 0);
 			if (S0 < pSrcImage) S0 = pSrcImage;
 			if (S0 > pSrcB) S0 = pSrcB;
 			vx_uint8 *S1 = S0 + srcImageStrideInBytes;
@@ -3806,6 +3821,55 @@ ago_scale_matrix_t * matrix
 			pDstImage += dstImageStrideInBytes;
 		}
 	}
+	else if ((srcWidth % dstWidth) != 0 || (srcHeight % dstHeight) != 0)
+	{
+		// Non-integer ratio: destination pixel (x, y) covers the source box
+		// [x * SX, (x + 1) * SX) x [y * SY, (y + 1) * SY) and every source pixel is
+		// weighted by its overlap with that box (the same model as the HIP kernel).
+		// Vertical pass into a float row of column sums, then a horizontal pass.
+		double SX = (double)srcWidth / (double)dstWidth;
+		double SY = (double)srcHeight / (double)dstHeight;
+		float inv = (float)(1.0 / (SX * SY));
+		std::vector<int> ix0(dstWidth), nx(dstWidth);
+		std::vector<float> wxFirst(dstWidth), wxLast(dstWidth);
+		for (unsigned int x = 0; x < dstWidth; x++)
+		{
+			double x0 = x * SX, x1 = std::min((x + 1) * SX, (double)srcWidth);
+			int i0 = (int)x0, i1 = std::min((int)ceil(x1), (int)srcWidth);
+			ix0[x] = i0;
+			nx[x] = i1 - i0;
+			wxFirst[x] = (float)(std::min(x1, (double)(i0 + 1)) - x0);
+			wxLast[x] = (float)(x1 - (double)(i1 - 1));
+		}
+		std::vector<float> col(srcWidth);
+		for (unsigned int y = 0; y < dstHeight; y++)
+		{
+			double y0 = y * SY, y1 = std::min((y + 1) * SY, (double)srcHeight);
+			int iy0 = (int)y0, iy1 = std::min((int)ceil(y1), (int)srcHeight);
+			float wyFirst = (float)(std::min(y1, (double)(iy0 + 1)) - y0);
+			float wyLast = (float)(y1 - (double)(iy1 - 1));
+			for (unsigned int x = 0; x < srcWidth; x++) col[x] = 0.0f;
+			for (int sy = iy0; sy < iy1; sy++)
+			{
+				float wy = (sy == iy0) ? wyFirst : ((sy == iy1 - 1) ? wyLast : 1.0f);
+				const vx_uint8 *S = pSrcImage + (size_t)sy * srcImageStrideInBytes;
+				for (unsigned int x = 0; x < srcWidth; x++) col[x] += wy * (float)S[x];
+			}
+			for (unsigned int x = 0; x < dstWidth; x++)
+			{
+				const float *c = &col[ix0[x]];
+				float sum = c[0] * wxFirst[x];
+				if (nx[x] > 1)
+				{
+					for (int i = 1; i < nx[x] - 1; i++) sum += c[i];
+					sum += c[nx[x] - 1] * wxLast[x];
+				}
+				int v = (int)(sum * inv + 0.5f);
+				pDstImage[x] = (vx_uint8)(v > 255 ? 255 : v);
+			}
+			pDstImage += dstImageStrideInBytes;
+		}
+	}
 	else
 	{
 		int xinc, yinc, xoffs, yoffs, xpos, ypos, x, y;
@@ -3823,7 +3887,10 @@ ago_scale_matrix_t * matrix
 		int yscale = (int)(matrix->yscale + 0.5);
 		float inv_scale = 1.0f / (xscale*yscale);
 		int area_div = (int)(FP_MUL * inv_scale);
-		vx_uint8 *src_b = pSrcImage + srcWidth*(srcHeight - 1);
+		// the last row starts a stride, not a width, from the row before it: rows are
+		// padded to a multiple of 16 bytes, so using srcWidth here made the bottom
+		// clamp point into an earlier row
+		vx_uint8 *src_b = pSrcImage + (size_t)srcImageStrideInBytes*(srcHeight - 1);
 		//int area_sz = (area + (1 << (FP_BITS - 1))) >> FP_BITS;
 		// generate xmap;
 		for (x = 0, xpos = xoffs; x <= (int)dstWidth; x++, xpos += xinc)
@@ -3847,7 +3914,8 @@ ago_scale_matrix_t * matrix
 			// compute vertical sum and store in intermediate buffer
 			vx_uint8 *S0 = pSrcImage + (int)ymap*srcImageStrideInBytes;
 			vx_uint8 *D = pDstImage;
-			for (x = Xmap[0]; x <= (Xmap[dstWidth] - 7); x += 8)
+			int xLast = (int)Xmap[dstWidth];	// last source column the horizontal pass can read
+			for (x = Xmap[0]; x <= (xLast - 7); x += 8)
 			{
 				__m128i r0 = _mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i*)(S0 + x)), z);
 				vx_uint8 *S1 = S0 + srcImageStrideInBytes;
@@ -3858,6 +3926,20 @@ ago_scale_matrix_t * matrix
 					S1 += srcImageStrideInBytes;
 				}
 				_mm_store_si128((__m128i*)&Ymap[x], r0);
+			}
+			// The loop above walks 8 source columns at a time and had no tail, so when the
+			// source width was not a multiple of 8 the last source columns were never
+			// summed and the last output column added Ymap entries left from an earlier row.
+			for (; x <= xLast; x++)
+			{
+				vx_uint8 *S1 = S0 + srcImageStrideInBytes;
+				int sum = S0[x];
+				for (int i = 1; i < yscale; i++){
+					if (S1 > src_b)S1 = src_b;
+					sum += S1[x];
+					S1 += srcImageStrideInBytes;
+				}
+				Ymap[x] = (vx_uint16)sum;
 			}
 			// do horizontal scaling on intermediate buffer
 			for (x = 0; x < (int)dstWidth; x++)
@@ -3898,7 +3980,7 @@ vx_uint8             border
 		// no scaling. Just do a copy from src to dst
 		for (unsigned int y = 0; y < dstHeight; y++)
 		{
-			vx_uint8 *pSrc = pSrcImage + (int)(matrix->yoffset + y)*srcImageStrideInBytes + (int)matrix->xoffset;
+			vx_uint8 *pSrc = pSrcImage + agoAreaFirstSrcCoord(matrix->yoffset, y)*srcImageStrideInBytes + agoAreaFirstSrcCoord(matrix->xoffset, 0);
 			// clamp to boundary
 			if ((pSrc < pSrcImage) || (pSrc > pSrcB)){
 				memset(pDstImage, border, dstWidth) ;
@@ -3918,7 +4000,7 @@ vx_uint8             border
 		// 2x2 image scaling
 		for (unsigned int y = 0; y < dstHeight; y++)
 		{
-			vx_uint8 *S0 = pSrcImage + (int)(matrix->yoffset + (y*2))*srcImageStrideInBytes + (int)(matrix->xoffset);
+			vx_uint8 *S0 = pSrcImage + agoAreaFirstSrcCoord(matrix->yoffset, y*2)*srcImageStrideInBytes + agoAreaFirstSrcCoord(matrix->xoffset, 0);
 			if (S0 < pSrcImage) S0 = pSrcImage;
 			if (S0 > pSrcB) S0 = pSrcB;
 			vx_uint8 *S1 = S0 + srcImageStrideInBytes;
@@ -3962,7 +4044,10 @@ vx_uint8             border
 		int yscale = (int)(matrix->yscale + 0.5);
 		float inv_scale = 1.0f / (xscale*yscale);
 		int area_div = (int)(FP_MUL * inv_scale);
-		vx_uint8 *src_b = pSrcImage + srcWidth*(srcHeight - 1);
+		// the last row starts a stride, not a width, from the row before it: rows are
+		// padded to a multiple of 16 bytes, so using srcWidth here made the bottom
+		// clamp point into an earlier row
+		vx_uint8 *src_b = pSrcImage + (size_t)srcImageStrideInBytes*(srcHeight - 1);
 		// generate xmap;
 		for (x = 0, xpos = xoffs; x <= (int)dstWidth; x++, xpos += xinc)
 		{
@@ -3985,7 +4070,8 @@ vx_uint8             border
 			// compute vertical sum and store in intermediate buffer
 			vx_uint8 *S0 = pSrcImage + (int)ymap*srcImageStrideInBytes;
 			vx_uint8 *D = pDstImage;
-			for (x = Xmap[0]; x <= (Xmap[dstWidth] - 7); x += 8)
+			int xLast = (int)Xmap[dstWidth];	// last source column the horizontal pass can read
+			for (x = Xmap[0]; x <= (xLast - 7); x += 8)
 			{
 				__m128i r0 = _mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i*)(S0 + x)), z);
 				vx_uint8 *S1 = S0 + srcImageStrideInBytes;
@@ -3996,6 +4082,20 @@ vx_uint8             border
 					S1 += srcImageStrideInBytes;
 				}
 				_mm_store_si128((__m128i*)&Ymap[x], r0);
+			}
+			// The loop above walks 8 source columns at a time and had no tail, so when the
+			// source width was not a multiple of 8 the last source columns were never
+			// summed and the last output column added Ymap entries left from an earlier row.
+			for (; x <= xLast; x++)
+			{
+				vx_uint8 *S1 = S0 + srcImageStrideInBytes;
+				int sum = S0[x];
+				for (int i = 1; i < yscale; i++){
+					if (S1 > src_b)S1 = src_b;
+					sum += S1[x];
+					S1 += srcImageStrideInBytes;
+				}
+				Ymap[x] = (vx_uint16)sum;
 			}
 			// do horizontal scaling on intermediate buffer
 			for (x = 0; x < (int)dstWidth; x++)

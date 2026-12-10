@@ -37,6 +37,7 @@ struct LensCorrectionLocalData {
     RpptDescPtr pDstDesc;
     RpptDescPtr pTableDesc;
     RpptROI *pSrcRoi;
+    RpptROI *pSrcRoiFrames;
     RpptRoiType roiType;
     vxTensorLayout inputLayout;
     vxTensorLayout outputLayout;
@@ -64,13 +65,18 @@ static vx_status VX_CALLBACK refreshLensCorrection(vx_node node, const vx_refere
     data->pSrcRoi = reinterpret_cast<RpptROI *>(roi_tensor_ptr);
     if (data->inputLayout == vxTensorLayout::VX_NFHWC || data->inputLayout == vxTensorLayout::VX_NFCHW) {
         unsigned num_of_frames = data->inputTensorDims[1]; // Num of frames 'F'
+        STATUS_ERROR_CHECK(allocRoiFrames(data->deviceType, &data->pSrcRoiFrames, data->inputTensorDims[0] * num_of_frames));
         for (int n = data->inputTensorDims[0] - 1; n >= 0; n--) {
             unsigned index = n * num_of_frames;
             for (unsigned f = 0; f < num_of_frames; f++) {
-                data->pCameraMatrix[index + f] = data->pCameraMatrix[n];
-                data->pDistortionCoeffs[index + f] = data->pDistortionCoeffs[n];
+                for (unsigned k = 0; k < 9; k++)
+                    data->pCameraMatrix[(index + f) * 9 + k] = data->pCameraMatrix[n * 9 + k];
+                for (unsigned k = 0; k < 8; k++)
+                    data->pDistortionCoeffs[(index + f) * 8 + k] = data->pDistortionCoeffs[n * 8 + k];
+                data->pSrcRoiFrames[index + f].xywhROI = data->pSrcRoi[n].xywhROI;
             }
         }
+        data->pSrcRoi = data->pSrcRoiFrames;
     }
     return status;
 }
@@ -217,6 +223,7 @@ static vx_status VX_CALLBACK uninitializeLensCorrection(vx_node node, const vx_r
 #endif
     }
     STATUS_ERROR_CHECK(releaseRPPHandle(node, data->handle, data->deviceType));
+    freeRoiFrames(data->deviceType, data->pSrcRoiFrames);
     delete data;
     return VX_SUCCESS;
 }

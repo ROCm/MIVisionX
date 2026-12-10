@@ -32,6 +32,8 @@ struct MedianFilterLocalData {
     RpptDescPtr pSrcDesc;
     RpptDescPtr pDstDesc;
     RpptROI *pSrcRoi;
+    SrcLeadIn srcLeadIn;
+    RpptROI *pSrcRoiFrames;
     RpptRoiType roiType;
     vxTensorLayout inputLayout;
     vxTensorLayout outputLayout;
@@ -59,12 +61,14 @@ static vx_status VX_CALLBACK refreshMedianFilter(vx_node node, const vx_referenc
     // Replicate ROI for NF layouts to match expanded batch n*f
     if (data->inputLayout == vxTensorLayout::VX_NFHWC || data->inputLayout == vxTensorLayout::VX_NFCHW) {
         unsigned num_of_frames = data->inputTensorDims[1]; // Num of frames 'F'
+        STATUS_ERROR_CHECK(allocRoiFrames(data->deviceType, &data->pSrcRoiFrames, data->inputTensorDims[0] * num_of_frames));
         for (int n = static_cast<int>(data->inputTensorDims[0]) - 1; n >= 0; --n) {
             unsigned index = static_cast<unsigned>(n) * num_of_frames;
             for (unsigned f = 0; f < num_of_frames; ++f) {
-                data->pSrcRoi[index + f].xywhROI = data->pSrcRoi[n].xywhROI;
+                data->pSrcRoiFrames[index + f].xywhROI = data->pSrcRoi[n].xywhROI;
             }
         }
+        data->pSrcRoi = data->pSrcRoiFrames;
     }
 
     return status;
@@ -139,10 +143,8 @@ static vx_status VX_CALLBACK processMedianFilter(vx_node node, const vx_referenc
         return VX_ERROR_NOT_IMPLEMENTED;
     RppBackend backend = RPP_HOST_BACKEND;
 #endif
-    RppStatus rpp_status = rppt_median_filter(data->pSrc, data->pSrcDesc, data->pDst, data->pDstDesc,
-                                              data->kernelSize, data->borderType,
-                                              data->pSrcRoi, data->roiType, data->handle->rppHandle, backend);
-    return (rpp_status == RPP_SUCCESS) ? VX_SUCCESS : VX_FAILURE;
+    return callWithSrcLeadIn(data->handle, data->deviceType, (vx_tensor)parameters[0], data->pSrc, data->pSrcDesc, data->kernelSize, &data->srcLeadIn,
+                             [&](RppPtr_t pSrc) { return rppt_median_filter(pSrc, data->pSrcDesc, data->pDst, data->pDstDesc, data->kernelSize, data->borderType, data->pSrcRoi, data->roiType, data->handle->rppHandle, backend); });
 }
 
 static vx_status VX_CALLBACK initializeMedianFilter(vx_node node, const vx_reference *parameters, vx_uint32 num) {
@@ -194,7 +196,9 @@ static vx_status VX_CALLBACK uninitializeMedianFilter(vx_node node, const vx_ref
     STATUS_ERROR_CHECK(vxQueryNode(node, VX_NODE_LOCAL_DATA_PTR, &data, sizeof(data)));
     delete data->pSrcDesc;
     delete data->pDstDesc;
+    freeSrcLeadIn(data->deviceType, &data->srcLeadIn);
     STATUS_ERROR_CHECK(releaseRPPHandle(node, data->handle, data->deviceType));
+    freeRoiFrames(data->deviceType, data->pSrcRoiFrames);
     delete data;
     return VX_SUCCESS;
 }

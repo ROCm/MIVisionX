@@ -34,6 +34,7 @@ struct ColorJitterLocalData {
     RpptDescPtr pSrcDesc;
     RpptDescPtr pDstDesc;
     RpptROI *pSrcRoi;
+    RpptROI *pSrcRoiFrames;
     RpptRoiType roiType;
     vxTensorLayout inputLayout;
     vxTensorLayout outputLayout;
@@ -61,6 +62,7 @@ static vx_status VX_CALLBACK refreshColorJitter(vx_node node, const vx_reference
     data->pSrcRoi = reinterpret_cast<RpptROI *>(roi_tensor_ptr);
     if (data->inputLayout == vxTensorLayout::VX_NFHWC || data->inputLayout == vxTensorLayout::VX_NFCHW) {
         unsigned num_of_frames = data->inputTensorDims[1];
+        STATUS_ERROR_CHECK(allocRoiFrames(data->deviceType, &data->pSrcRoiFrames, data->inputTensorDims[0] * num_of_frames));
         for (int n = static_cast<int>(data->inputTensorDims[0]) - 1; n >= 0; n--) {
             unsigned index = n * num_of_frames;
             for (unsigned f = 0; f < num_of_frames; f++) {
@@ -68,12 +70,13 @@ static vx_status VX_CALLBACK refreshColorJitter(vx_node node, const vx_reference
                 data->pContrast[index + f] = data->pContrast[n];
                 data->pHue[index + f] = data->pHue[n];
                 data->pSaturation[index + f] = data->pSaturation[n];
-                data->pSrcRoi[index + f].xywhROI.xy.x = data->pSrcRoi[n].xywhROI.xy.x;
-                data->pSrcRoi[index + f].xywhROI.xy.y = data->pSrcRoi[n].xywhROI.xy.y;
-                data->pSrcRoi[index + f].xywhROI.roiWidth = data->pSrcRoi[n].xywhROI.roiWidth;
-                data->pSrcRoi[index + f].xywhROI.roiHeight = data->pSrcRoi[n].xywhROI.roiHeight;
+                data->pSrcRoiFrames[index + f].xywhROI.xy.x = data->pSrcRoi[n].xywhROI.xy.x;
+                data->pSrcRoiFrames[index + f].xywhROI.xy.y = data->pSrcRoi[n].xywhROI.xy.y;
+                data->pSrcRoiFrames[index + f].xywhROI.roiWidth = data->pSrcRoi[n].xywhROI.roiWidth;
+                data->pSrcRoiFrames[index + f].xywhROI.roiHeight = data->pSrcRoi[n].xywhROI.roiHeight;
             }
         }
+        data->pSrcRoi = data->pSrcRoiFrames;
     }
     return status;
 }
@@ -148,6 +151,11 @@ static vx_status VX_CALLBACK initializeColorJitter(vx_node node, const vx_refere
     STATUS_ERROR_CHECK(vxCopyScalar((vx_scalar)parameters[8], &output_layout, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
     STATUS_ERROR_CHECK(vxCopyScalar((vx_scalar)parameters[9], &roi_type, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
     STATUS_ERROR_CHECK(vxCopyScalar((vx_scalar)parameters[10], &data->deviceType, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+    if (data->deviceType == AGO_TARGET_AFFINITY_GPU) {
+        vx_uint32 deviceType = data->deviceType;
+        delete data;
+        return ERRMSG(VX_ERROR_NOT_SUPPORTED, "initialize: ColorJitter is not supported on the GPU backend (rppt_color_jitter is HOST only), deviceType=%u\n", deviceType);
+    }
     data->roiType = static_cast<RpptRoiType>(roi_type);
     data->inputLayout = static_cast<vxTensorLayout>(input_layout);
     data->outputLayout = static_cast<vxTensorLayout>(output_layout);
@@ -169,16 +177,10 @@ static vx_status VX_CALLBACK initializeColorJitter(vx_node node, const vx_refere
     fillDescriptionPtrfromDims(data->pDstDesc, data->outputLayout, data->outputTensorDims);
 
     vx_size batch_size = data->pSrcDesc->n;
-    if (data->deviceType == AGO_TARGET_AFFINITY_GPU) {
-#if ENABLE_HIP
-        return VX_ERROR_NOT_IMPLEMENTED;
-#endif
-    } else {
-        data->pBrightness = new vx_float32[batch_size];
-        data->pContrast = new vx_float32[batch_size];
-        data->pHue = new vx_float32[batch_size];
-        data->pSaturation = new vx_float32[batch_size];
-    }
+    data->pBrightness = new vx_float32[batch_size];
+    data->pContrast = new vx_float32[batch_size];
+    data->pHue = new vx_float32[batch_size];
+    data->pSaturation = new vx_float32[batch_size];
 
     STATUS_ERROR_CHECK(refreshColorJitter(node, parameters, num, data));
     STATUS_ERROR_CHECK(createRPPHandle(node, &data->handle, data->pSrcDesc->n, data->deviceType));
@@ -201,18 +203,13 @@ static vx_status VX_CALLBACK uninitializeColorJitter(vx_node node, const vx_refe
     delete data->pSrcDesc;
     delete data->pDstDesc;
     STATUS_ERROR_CHECK(releaseRPPHandle(node, data->handle, data->deviceType));
+    freeRoiFrames(data->deviceType, data->pSrcRoiFrames);
     delete data;
     return VX_SUCCESS;
 }
 
 static vx_status VX_CALLBACK query_target_support(vx_graph graph, vx_node node, vx_bool use_opencl_1_2, vx_uint32 &supported_target_affinity) {
-    vx_context context = vxGetContext((vx_reference)graph);
-    AgoTargetAffinityInfo affinity;
-    vxQueryContext(context, VX_CONTEXT_ATTRIBUTE_AMD_AFFINITY, &affinity, sizeof(affinity));
-    if (affinity.device_type == AGO_TARGET_AFFINITY_GPU)
-        supported_target_affinity = AGO_TARGET_AFFINITY_GPU;
-    else
-        supported_target_affinity = AGO_TARGET_AFFINITY_CPU;
+    supported_target_affinity = AGO_TARGET_AFFINITY_CPU;
 
     return VX_SUCCESS;
 }

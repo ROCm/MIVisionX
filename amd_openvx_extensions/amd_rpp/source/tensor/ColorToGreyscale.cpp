@@ -30,6 +30,7 @@ struct ColorToGreyscaleLocalData {
     RpptDescPtr pSrcDesc;
     RpptDescPtr pDstDesc;
     RpptROI *pSrcRoi;
+    RpptROI *pSrcRoiFrames;
     RpptRoiType roiType;
     vxTensorLayout inputLayout;
     vxTensorLayout outputLayout;
@@ -55,15 +56,17 @@ static vx_status VX_CALLBACK refreshColorToGreyscale(vx_node node, const vx_refe
     data->pSrcRoi = reinterpret_cast<RpptROI *>(roi_tensor_ptr);
     if (data->inputLayout == vxTensorLayout::VX_NFHWC || data->inputLayout == vxTensorLayout::VX_NFCHW) {
         unsigned num_of_frames = data->inputTensorDims[1];
+        STATUS_ERROR_CHECK(allocRoiFrames(data->deviceType, &data->pSrcRoiFrames, data->inputTensorDims[0] * num_of_frames));
         for (int n = static_cast<int>(data->inputTensorDims[0]) - 1; n >= 0; n--) {
             unsigned index = n * num_of_frames;
             for (unsigned f = 0; f < num_of_frames; f++) {
-                data->pSrcRoi[index + f].xywhROI.xy.x = data->pSrcRoi[n].xywhROI.xy.x;
-                data->pSrcRoi[index + f].xywhROI.xy.y = data->pSrcRoi[n].xywhROI.xy.y;
-                data->pSrcRoi[index + f].xywhROI.roiWidth = data->pSrcRoi[n].xywhROI.roiWidth;
-                data->pSrcRoi[index + f].xywhROI.roiHeight = data->pSrcRoi[n].xywhROI.roiHeight;
+                data->pSrcRoiFrames[index + f].xywhROI.xy.x = data->pSrcRoi[n].xywhROI.xy.x;
+                data->pSrcRoiFrames[index + f].xywhROI.xy.y = data->pSrcRoi[n].xywhROI.xy.y;
+                data->pSrcRoiFrames[index + f].xywhROI.roiWidth = data->pSrcRoi[n].xywhROI.roiWidth;
+                data->pSrcRoiFrames[index + f].xywhROI.roiHeight = data->pSrcRoi[n].xywhROI.roiHeight;
             }
         }
+        data->pSrcRoi = data->pSrcRoiFrames;
     }
     return status;
 }
@@ -99,6 +102,14 @@ static vx_status VX_CALLBACK validateColorToGreyscale(vx_node node, const vx_ref
     if (num_tensor_dims < 4)
         return ERRMSG(VX_ERROR_INVALID_DIMENSION, "validate: ColorToGreyscale: tensor: #2 dimensions=%lu (must be >= 4)\n", num_tensor_dims);
     STATUS_ERROR_CHECK(vxQueryTensor((vx_tensor)parameters[2], VX_TENSOR_DIMS, &tensor_dims, sizeof(tensor_dims)));
+
+    vx_int32 output_layout;
+    STATUS_ERROR_CHECK(vxCopyScalar((vx_scalar)parameters[5], &output_layout, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+    if (output_layout != vxTensorLayout::VX_NCHW && output_layout != vxTensorLayout::VX_NFCHW)
+        return ERRMSG(VX_ERROR_INVALID_FORMAT, "validate: ColorToGreyscale: outputLayout=%d (must be VX_NCHW or VX_NFCHW; a greyscale output is [N,1,H,W])\n", output_layout);
+    size_t output_channels = tensor_dims[(output_layout == vxTensorLayout::VX_NFCHW) ? 2 : 1];
+    if (output_channels != 1)
+        return ERRMSG(VX_ERROR_INVALID_DIMENSION, "validate: ColorToGreyscale: output channels=%lu (must be 1)\n", output_channels);
     STATUS_ERROR_CHECK(vxQueryTensor((vx_tensor)parameters[2], VX_TENSOR_DATA_TYPE, &tensor_dtype, sizeof(tensor_dtype)));
     STATUS_ERROR_CHECK(vxQueryTensor((vx_tensor)parameters[2], VX_TENSOR_FIXED_POINT_POSITION, &tensor_fixed_point_position, sizeof(tensor_fixed_point_position)));
     STATUS_ERROR_CHECK(vxSetMetaFormatAttribute(metas[2], VX_TENSOR_NUMBER_OF_DIMS, &num_tensor_dims, sizeof(num_tensor_dims)));
@@ -172,6 +183,7 @@ static vx_status VX_CALLBACK uninitializeColorToGreyscale(vx_node node, const vx
     delete data->pSrcDesc;
     delete data->pDstDesc;
     STATUS_ERROR_CHECK(releaseRPPHandle(node, data->handle, data->deviceType));
+    freeRoiFrames(data->deviceType, data->pSrcRoiFrames);
     delete data;
     return VX_SUCCESS;
 }

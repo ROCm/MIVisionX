@@ -290,10 +290,14 @@ int main(int argc, char * argv[])
 		}
 
 		if (fullText) {
-			// process the GDF
-			if (engine.BuildAndProcessGraph(0, fullText, false) < 0)
-				throw - 1;
+			// process the GDF; a negative return means the graph failed to
+			// build/verify/process on the current target (e.g. an unsupported
+			// GPU) and must be reported as a failure via a non-zero exit code
+			// rather than silently succeeding (#1926).
+			int graphStatus = engine.BuildAndProcessGraph(0, fullText, false);
 			delete[] fullText;
+			if (graphStatus < 0)
+				throw - 1;
 		}
 		else {
 			// run shell

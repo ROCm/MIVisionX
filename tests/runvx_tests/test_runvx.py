@@ -323,6 +323,8 @@ def run_case(runvx, work, case):
                                 text=True, errors="replace", timeout=300)
     except subprocess.TimeoutExpired:
         return "timed out", ""
+    except OSError as e:  # not executable, wrong format, ...: report as a failure, not a traceback
+        return f"cannot run {runvx}: {e}", ""
     return case.check(result.stdout, result.returncode), result.stdout
 
 
@@ -332,13 +334,19 @@ def main():
     parser.add_argument("--filter", default="", help="run only the cases whose name contains this text")
     args = parser.parse_args()
 
-    runvx = Path(args.runvx)
-    if not runvx.exists():
-        print(f"ERROR: runvx not found: {runvx}", file=sys.stderr)
+    # Use an absolute path: a bare name such as "runvx" would make subprocess search PATH and could
+    # run a different runvx than the one checked here.
+    runvx = Path(args.runvx).resolve()
+    if not runvx.is_file() or not os.access(runvx, os.X_OK):
+        print(f"ERROR: runvx is not an executable file: {args.runvx} ({runvx})", file=sys.stderr)
         return 1
 
     cases = fill_cases() + rank_cases() + view_cases() + half_cases() + limit_cases() + timing_cases()
     cases = [c for c in cases if args.filter in c.name]
+    if not cases:
+        print(f"ERROR: no test case matches --filter {args.filter!r}", file=sys.stderr)
+        return 1
+    print(f"runvx: {runvx}", flush=True)
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)

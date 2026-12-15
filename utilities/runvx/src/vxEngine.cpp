@@ -1286,9 +1286,13 @@ void CVxEngine::PerformanceStatistics(int status, std::vector<vx_graph>& graphLi
 			double sum = 0;
 			for (float v : t) sum += v;
 			sort(t.begin(), t.end());
+			// percentile: nearest-rank sample; median: average of the two middle samples for an even
+			// count, as in GetMedianRunTime()
 			auto at = [&](double q) { return t[(size_t)(q * (t.size() - 1) + 0.5)]; };
+			const size_t n = t.size();
+			const float median = (t[(n - 1) >> 1] + t[n >> 1]) * 0.5f;
 			printf("> graph time after %d warm-up frame(s): count %d, mean %.3f, min %.3f, median %.3f, p95 %.3f, p99 %.3f, max %.3f ms\n",
-				m_warmupFrames, (int)t.size(), sum / t.size(), t.front(), at(0.5), at(0.95), at(0.99), t.back());
+				m_warmupFrames, (int)n, sum / n, t.front(), median, at(0.95), at(0.99), t.back());
 		}
 	}
 	if (graphList.size() < 2) {

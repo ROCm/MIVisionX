@@ -50,9 +50,9 @@ concurrency:
 # ---------------------------------------------------------------------------
 # Runner & container assignment
 #
-#   All jobs use group: blr-gfx1150-runner-group, a shared pool of self-hosted
-#   runners. The group name says gfx1150 (RDNA3.5); other pools in this lab
-#   have handed out gfx1100, gfx1153 and gfx1201, so the builds cover all four.
+#   All jobs use group: linux-runner-group, a shared pool of self-hosted
+#   runners (blr-gfx1150-runner-group is unavailable). The lab pools have
+#   handed out gfx1100, gfx1150, gfx1153 and gfx1201, so the builds cover all four.
 #   GitHub schedules each job on whichever scaleset runner in the group is
 #   available first, so CI is not blocked when one runner is offline or busy.
 #
@@ -103,7 +103,7 @@ jobs:
   build-hip:
     name: Build AMD OpenVX (HIP, Release)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -148,7 +148,7 @@ jobs:
     name: Build AMD OpenVX (HIP, Release, main)
     if: github.event_name == 'pull_request'
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -198,7 +198,7 @@ jobs:
   build-hip-debug:
     name: Build AMD OpenVX (HIP, Debug + Coverage)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -343,7 +343,7 @@ jobs:
     name: Perf gate HIP (PR vs main)
     if: github.event_name == 'pull_request'
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -533,7 +533,7 @@ jobs:
   baseline-hip:
     name: Baseline (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -583,7 +583,7 @@ jobs:
   graph-hip:
     name: Graph (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -632,7 +632,7 @@ jobs:
   data-objects-hip:
     name: Data objects (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -681,7 +681,7 @@ jobs:
   image-ops-hip:
     name: Image ops (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -730,7 +730,7 @@ jobs:
   vision-color-hip:
     name: Vision color (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -779,7 +779,7 @@ jobs:
   vision-filters-hip:
     name: Vision filters (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -828,7 +828,7 @@ jobs:
   vision-arithmetic-hip:
     name: Vision arithmetic (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -877,7 +877,7 @@ jobs:
   vision-geometric-hip:
     name: Vision geometric (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -926,7 +926,7 @@ jobs:
   vision-features-hip:
     name: Vision features (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -975,7 +975,7 @@ jobs:
   vision-statistics-hip:
     name: Vision statistics (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1024,7 +1024,7 @@ jobs:
   vision-pyramid-hip:
     name: Vision pyramid (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1073,7 +1073,7 @@ jobs:
   pipelining-hip:
     name: KHR EXT - Pipelining (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1116,7 +1116,7 @@ jobs:
   streaming-hip:
     name: KHR EXT - Streaming (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1161,7 +1161,7 @@ jobs:
   api-tests-hip:
     name: API tests (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1241,7 +1241,7 @@ jobs:
   gdf-tests-hip:
     name: GDF tests (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1305,7 +1305,7 @@ jobs:
   vision-tests-hip:
     name: Vision node tests (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1381,7 +1381,7 @@ jobs:
   benchmark-hip:
     name: Release OpenVX vs OpenCV benchmark (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1635,7 +1635,7 @@ jobs:
   coverage-summary-hip:
     name: Code coverage summary (HIP)
     runs-on:
-      group: blr-gfx1150-runner-group
+      group: linux-runner-group
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri

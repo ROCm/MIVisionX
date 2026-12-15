@@ -25,6 +25,10 @@ THE SOFTWARE.
 #include <cstring>
 #include <iostream>
 #include <chrono>
+#include <cstdlib>
+#if defined(__GLIBC__)
+#include <unistd.h>
+#endif
 
 #include <VX/vx.h>
 #include <VX/vx_compatibility.h>
@@ -80,6 +84,16 @@ static vx_status VX_CALLBACK sample_unpublish_kernels(vx_context /*context*/) { 
 
 int main(int argc, char **argv)
 {
+#if defined(__GLIBC__)
+    // Run with glibc's MALLOC_PERTURB_ so that uninitialized heap memory is not zero: the
+    // attribute-default checks below would otherwise pass by luck. glibc reads the variable at
+    // startup, so re-execute once with it set; if that fails, continue without it.
+    if (!getenv("MALLOC_PERTURB_") && setenv("MALLOC_PERTURB_", "165", 1) == 0)
+    {
+        fflush(stdout);
+        execv("/proc/self/exe", argv);
+    }
+#endif
     std::cout << VX_VERSION << VX_CONTEXT_NONLINEAR_MAX_DIMENSION << "\n";;
     int width = 5, height = 3;
 
@@ -125,6 +139,40 @@ int main(int argc, char **argv)
 	vxSetContextImageFormatDescription(context, VX_DF_IMAGE_RGB4_AMD, &desc);
     char word[VX_MAX_KERNEL_NAME];
     vx_df_image format = VX_DF_IMAGE(word[0], word[1], word[2], word[3]);
+
+    // VX_GRAPH/NODE_ATTRIBUTE_AMD_CPU_NUM_THREADS must be 0 (implementation default) until the
+    // application sets it. On glibc the test runs with MALLOC_PERTURB_ set (see the start of main),
+    // so an uninitialized attribute reads as 0x5A5A5A5A instead of a lucky 0.
+    {
+        vx_graph g = vxCreateGraph(context);
+        ERROR_CHECK_OBJECT(g);
+        vx_image in = vxCreateImage(context, 16, 16, VX_DF_IMAGE_U8);
+        vx_image out = vxCreateImage(context, 16, 16, VX_DF_IMAGE_U8);
+        vx_node n = vxNotNode(g, in, out);
+        ERROR_CHECK_OBJECT(n);
+        vx_uint32 graph_threads = 12345, node_threads = 12345;
+        ERROR_CHECK_STATUS(vxQueryGraph(g, VX_GRAPH_ATTRIBUTE_AMD_CPU_NUM_THREADS, &graph_threads, sizeof(graph_threads)));
+        ERROR_CHECK_STATUS(vxQueryNode(n, VX_NODE_ATTRIBUTE_AMD_CPU_NUM_THREADS, &node_threads, sizeof(node_threads)));
+        if (graph_threads != 0 || node_threads != 0)
+        {
+            printf("ERROR: unset CPU_NUM_THREADS attribute is graph %u / node %u, expected 0\n", graph_threads, node_threads);
+            exit(1);
+        }
+        // a value set on the graph is reported for its nodes
+        vx_uint32 threads = 7;
+        ERROR_CHECK_STATUS(vxSetGraphAttribute(g, VX_GRAPH_ATTRIBUTE_AMD_CPU_NUM_THREADS, &threads, sizeof(threads)));
+        ERROR_CHECK_STATUS(vxQueryNode(n, VX_NODE_ATTRIBUTE_AMD_CPU_NUM_THREADS, &node_threads, sizeof(node_threads)));
+        if (node_threads != threads)
+        {
+            printf("ERROR: node CPU_NUM_THREADS is %u after setting the graph attribute to %u\n", node_threads, threads);
+            exit(1);
+        }
+        ERROR_CHECK_STATUS(vxReleaseNode(&n));
+        ERROR_CHECK_STATUS(vxReleaseImage(&in));
+        ERROR_CHECK_STATUS(vxReleaseImage(&out));
+        ERROR_CHECK_STATUS(vxReleaseGraph(&g));
+    }
+    printf("STATUS: CPU_NUM_THREADS graph/node attribute defaults to 0 - PASS\n");
 
     vx_graph graph = vxCreateGraph(context);
     ERROR_CHECK_OBJECT(graph);

@@ -28,7 +28,7 @@ THE SOFTWARE.
 #include "vxParamHelper.h"
 #include "vxUtils.h"
 
-#define MAX_TENSOR_DIMENSIONS     4
+#define MAX_TENSOR_DIMENSIONS     6 // same as AGO_MAX_TENSOR_DIMENSIONS
 
 class CVxParamTensor : public CVxParameter
 {

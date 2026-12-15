@@ -73,6 +73,7 @@ CVxEngine::CVxEngine()
 	m_frameCountSpecified = false;
 	m_frameStart = 0;
 	m_frameEnd = 0;
+	m_warmupFrames = -1;
 	m_waitKeyDelayInMilliSeconds = 1; // default is 1ms
 	m_disableCompare = false;
 	m_numGraphProcessed = 0;
@@ -1213,6 +1214,11 @@ void CVxEngine::SetFrameCountOptions(bool enableMultiFrameProcessing, bool frame
 	m_frameEnd = frameEnd;
 }
 
+void CVxEngine::SetWarmupFrames(int warmupFrames)
+{
+	m_warmupFrames = warmupFrames;
+}
+
 void CVxEngine::SetConfigOptions(bool verbose, bool discardCompareErrors, bool enableDumpProfile, bool enableDumpGDF, int waitKeyDelayInMilliSeconds)
 {
 	m_verbose = verbose;
@@ -1233,7 +1239,7 @@ void CVxEngine::MeasureFrame(int frameNumber, int status, std::vector<vx_graph>&
 		if (m_verbose) {
 			AgoGraphPerfInternalInfo iperf = { 0 };
 			ERROR_CHECK(vxQueryGraph(graphList[0], VX_GRAPH_ATTRIBUTE_AMD_PERFORMANCE_INTERNAL_LAST, &iperf, sizeof(iperf)));
-			printf(",%6.2f,%6.2f,%6.2f,%6.2f,%6.2f,%6.2f,%6.2f",
+			printf(",%7.3f,%6.2f,%6.2f,%6.2f,%6.2f,%6.2f,%6.2f",
 				NANO2MILLISECONDS(perf.tmp),
 				NANO2MILLISECONDS(perf.avg),
 				NANO2MILLISECONDS(perf.min),
@@ -1268,6 +1274,28 @@ float CVxEngine::GetMedianRunTime()
 
 void CVxEngine::PerformanceStatistics(int status, std::vector<vx_graph>& graphList)
 {
+	if (m_warmupFrames >= 0) {
+		// graph times of the frames after the warm-up frames (one entry per graph per frame)
+		size_t skip = (size_t)m_warmupFrames * (graphList.size() < 2 ? 1 : graphList.size());
+		std::vector<float> t;
+		if (m_timeMeasurements.size() > skip)
+			t.assign(m_timeMeasurements.begin() + skip, m_timeMeasurements.end());
+		if (t.empty())
+			printf("> graph time after %d warm-up frame(s): no frames measured\n", m_warmupFrames);
+		else {
+			double sum = 0;
+			for (float v : t) sum += v;
+			sort(t.begin(), t.end());
+			// percentile: nearest rank, the ceil(p/100 * n)-th smallest sample, in integer arithmetic so
+			// that p * n landing on an integer is not pushed up a rank by rounding (0.95 * 20 = 19);
+			// median: average of the two middle samples for an even count, as in GetMedianRunTime()
+			const size_t n = t.size();
+			auto percentile = [&](size_t p) { size_t rank = (p * n + 99) / 100; return t[rank > 0 ? rank - 1 : 0]; };
+			const float median = (t[(n - 1) >> 1] + t[n >> 1]) * 0.5f;
+			printf("> graph time after %d warm-up frame(s): count %d, mean %.3f, min %.3f, median %.3f, p95 %.3f, p99 %.3f, max %.3f ms\n",
+				m_warmupFrames, (int)n, sum / n, t.front(), median, percentile(95), percentile(99), t.back());
+		}
+	}
 	if (graphList.size() < 2) {
 		printf("csv,OVERALL,  %s,", (status >= 0 ? "PASS" : "FAIL"));
 		vx_perf_t perf = { 0 };
@@ -1547,6 +1575,10 @@ void PrintHelpGDF(const char * command)
 		"          specify tolerance: err{<x>;<y>}\n"
 		"      - scalar objects support the option:\n"
 		"          specify that file specifies inclusive range of valid values: range\n"
+		"      - tensor objects compare exactly by default, and support the options\n"
+		"        (INT16, FLOAT16 and FLOAT32 tensors; either or both):\n"
+		"          specify largest absolute difference allowed: maxerr=<value>\n"
+		"          specify largest mean squared difference allowed: avgerr=<value>\n"
 		"\n"
 		);
 	if (strstr("view", command)) printf(

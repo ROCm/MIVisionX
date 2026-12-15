@@ -1,5 +1,5 @@
 // opencv_remap_bench.cpp
-// Build: g++ -O2 -std=c++17 -I/usr/include/opencv4 opencv_remap_bench.cpp -lopencv_core -lopencv_imgproc -o opencv_remap_bench
+// Build: g++ -O2 -std=c++17 opencv_remap_bench.cpp $(pkg-config --cflags --libs opencv4) -o opencv_remap_bench
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>

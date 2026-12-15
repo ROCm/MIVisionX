@@ -65,6 +65,10 @@ void show_usage(const char * program, bool detail)
 	printf("      Run the graph/node for specified frames or until eof or just as live.\n");
 	printf("      Use live to indicate that input is live until aborted by user.\n");
 	printf("      Use <number of frames>:loop to indicate that input should be looped the amount of times stated with number of frames.\n");
+	printf("  -warmup:<number of frames>\n");
+	printf("      Also report graph time statistics (count, mean, min, median, p95, p99, max)\n");
+	printf("      over the frames after the first <number of frames>; the warm-up frames\n");
+	printf("      are processed normally and still count toward -frames.\n");
 	printf("  -affinity:CPU|GPU[<device-index>]\n");
 	printf("      Set context affinity to CPU or GPU.\n");
 	printf("  -dump-profile\n");
@@ -109,7 +113,7 @@ int main(int argc, char * argv[])
 	vx_uint32 defaultTargetInfo = 0;
 	bool doSetGraphOptimizerFlags = false;
 	vx_uint32 graphOptimizerFlags = 0;
-	int arg, frameStart = 0, frameEnd = 1;
+	int arg, frameStart = 0, frameEnd = 1, warmupFrames = -1;
 	bool frameCountSpecified = false;
 	int waitKeyDelayInMilliSeconds = -1; // -ve indicates no user preference
 	bool enableFullProfile = false, disableNodeFlushForCL = false;
@@ -156,6 +160,10 @@ int main(int argc, char * argv[])
 							spos++;
 					}
 				}
+			}
+			else if (!_strnicmp(argv[arg], "-warmup:", 8)) {
+				if (argv[arg][8] < '0' || argv[arg][8] > '9') { printf("ERROR: invalid -warmup option\n"); return -1; }
+				warmupFrames = atoi(&argv[arg][8]);
 			}
 			else if (!_strnicmp(argv[arg], "-affinity:", 10)) {
 				if (!_strnicmp(&argv[arg][10], "cpu", 3)) defaultTargetAffinity = AGO_TARGET_AFFINITY_CPU;
@@ -232,6 +240,7 @@ int main(int argc, char * argv[])
 		}
 		engine.SetConfigOptions(verbose, discardCompareErrors, enableDumpProfile, enableDumpGDF, waitKeyDelayInMilliSeconds);
 		engine.SetFrameCountOptions(enableMultiFrameProcessing, framesEofRequested, frameCountSpecified, frameStart, frameEnd);
+		engine.SetWarmupFrames(warmupFrames);
 		fflush(stdout);
 		// pass parameters to the engine: note that shell takes no extra parameters whereas node and file take extra parameter
 		for (int i = 0, j = 0; i < argCount; i++) {

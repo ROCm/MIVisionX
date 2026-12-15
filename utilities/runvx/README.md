@@ -67,6 +67,10 @@ Place the resulting `.so` / `.dll` in a location that `runvx` searches (step 1 o
           Run the graph/node for specified frames or until eof or just as live.
           Use live to indicate that input is live until aborted by user.
           Use -frames:[number of frames]:loop when you want to run on the same image the amount of times specified by the number of frames.
+      -warmup:<number of frames>
+          Also report graph time statistics (count, mean, min, median, p95, p99, max)
+          over the frames after the first <number of frames>; the warm-up frames
+          are processed normally and still count toward -frames.
       -affinity:CPU|GPU[<device-index>]
           Set context affinity to CPU or GPU.
       -dump-profile
@@ -319,6 +323,10 @@ Place the resulting `.so` / `.dll` in a location that `runvx` searches (step 1 o
               specify tolerance: err{<x>;<y>}
           - scalar objects support the option:
               specify that file specifies inclusive range of valid values: range
+          - tensor objects compare exactly by default, and support the options
+            (INT16, FLOAT16 and FLOAT32 tensors; either or both):
+              specify largest absolute difference allowed: maxerr=<value>
+              specify largest mean squared difference allowed: avgerr=<value>
 
       view <dataName> <windowName>
           Display frame-level data in a window with title <windowName>. Each window

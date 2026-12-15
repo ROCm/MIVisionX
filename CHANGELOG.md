@@ -22,9 +22,16 @@ The full documentation for MIVisionX is available at [https://rocm.docs.amd.com/
 * Pipelining (OpenCL) - a node working on a queued graph parameter kept the buffer argument bound at verification time, so every execution after the first wrote the wrong reference. Queued references are now re-bound per execution, as delay slots already were, for images, arrays, matrices, LUTs, remaps, tensors, and the Canny stack
 * Pipelining - `vxScheduleGraph` in `VX_GRAPH_SCHEDULE_MODE_QUEUE_MANUAL` runs every complete set of enqueued references it finds, so one request could carry out the work a later request was made for, and that later request then reported an error for the queues it found empty. Each request now claims one of the executions performed, so a request whose work an earlier one already did is accepted, while a request the application enqueued nothing for is still reported as an error
 * Tests - `tests/openvx_api_tests/pipelining_api` covers the cross-target hand-off between two pipelined graphs and the one-execution-per-enqueued-set guarantee of `QUEUE_MANUAL`
+* `VX_GRAPH_ATTRIBUTE_AMD_CPU_NUM_THREADS` / `VX_NODE_ATTRIBUTE_AMD_CPU_NUM_THREADS` returned an uninitialized value unless the application set it, so CPU nodes that read it (such as `vx_rpp`, which passes it to `rppCreate`) got an arbitrary thread count. A graph now starts at 0, the implementation default
+* RunVX - tensor `init` with `@fill~f32~`, `@fill~i32~`, `@fill~i16~` or `@fill~u8~` filled only RunVX's host buffer and never copied it into the tensor, so the fill had no effect
+* RunVX - tensor `compare` of types other than `INT16`, `FLOAT16` and `FLOAT32` called `memcpy` instead of `memcmp`: it always reported a mismatch and overwrote the output being checked
+* RunVX - tensors with 5 or 6 dimensions (AGO supports 6) wrote past RunVX's 4-entry dimension arrays when parsed, and `compare` and the NNEF `.dat` writer handled only 4 dimensions. RunVX now supports 6 dimensions everywhere and rejects larger counts with an error
+* RunVX - `FLOAT16` tensor `compare` converted zeros, subnormals, infinities and NaNs wrongly (for example +0 and -0 mismatched, and +inf compared as 65536); it now converts exactly, two NaNs match, and a NaN or infinity against a different value is a mismatch
+* RunVX - tensor `compare` options `maxerr=` and `avgerr=` can now be given together; before, each one switched the other limit off. The help now documents both (`avgerr` limits the mean squared difference)
 
 ### Changed
 * README and sub-library documentation updated to explicitly state OpenVX **1.3.2** conformance throughout; spec links updated to the 1.3.2 URL
+* RunVX - `-warmup:<n>` reports graph time statistics (count, mean, min, median, p95, p99, max) over the frames after the first `n`, and in verbose mode the per-frame graph time is printed with 0.001 ms resolution instead of 0.01 ms
 
 ## MIVisionX 4.0.0
 

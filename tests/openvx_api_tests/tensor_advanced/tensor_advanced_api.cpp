@@ -657,6 +657,215 @@ static int test_CopyTensorPatchStrided(vx_context context)
 }
 
 // ------------------------------------------------------------------
+// Test 10b: vxCopyTensorPatch row-by-row path for 4-D, 5-D and 6-D tensors
+// Regression test for the non-contiguous copy (padded user strides, partial
+// patches, tensor views): every dimension must be walked, and each row must
+// copy only the patch's [start[0], end[0]) elements. User buffer offsets are
+// absolute tensor indices (see the NOTE in test_CopyTensorPatchStrided).
+// ------------------------------------------------------------------
+static vx_size hr_index(const vx_size * idx, const vx_size * dims, vx_size n)
+{
+    vx_size i = 0;
+    for (vx_size d = n; d-- > 0;) i = i * dims[d] + idx[d];
+    return i;
+}
+
+// advance a multi-dimensional index over [0, dims); returns false after the last element
+static bool hr_next(vx_size * idx, const vx_size * dims, vx_size n)
+{
+    for (vx_size d = 0; d < n; d++) {
+        if (++idx[d] < dims[d]) return true;
+        idx[d] = 0;
+    }
+    return false;
+}
+
+static bool hr_inside(const vx_size * idx, const vx_size * start, const vx_size * end, vx_size n)
+{
+    for (vx_size d = 0; d < n; d++)
+        if (idx[d] < start[d] || idx[d] >= end[d]) return false;
+    return true;
+}
+
+static int test_CopyTensorPatchHighRank(vx_context context, vx_size n)
+{
+    int errors = 0;
+    printf("\n=== Test: vxCopyTensorPatch row-by-row path (" VX_FMT_SIZE "-D INT16) ===\n", n);
+    const vx_int16 guard = 0x7777;
+    const vx_size guard_elems = 64; // slack after each user buffer, checked for overruns
+
+    vx_size dims[6] = {3, 2, 2, 2, 2, 2};
+    vx_size total = 1;
+    for (vx_size d = 0; d < n; d++) total *= dims[d];
+    vx_size cstride[6], pstride[6];
+    cstride[0] = pstride[0] = sizeof(vx_int16);
+    for (vx_size d = 1; d < n; d++) {
+        cstride[d] = cstride[d - 1] * dims[d - 1];
+        pstride[d] = pstride[d - 1] * dims[d - 1] + (d == 1 ? 2 * sizeof(vx_int16) : 0); // padded rows
+    }
+    vx_size ptotal = pstride[n - 1] * dims[n - 1] / sizeof(vx_int16);
+
+    vx_tensor tensor = vxCreateTensor(context, n, dims, VX_TYPE_INT16, 0);
+    CHECK_NULL(tensor, "vxCreateTensor high-rank");
+    if (!tensor) return errors;
+
+    vx_int16 * compact = (vx_int16 *)malloc((total + guard_elems) * sizeof(vx_int16));
+    vx_int16 * padded = (vx_int16 *)malloc((ptotal + guard_elems) * sizeof(vx_int16));
+    vx_int16 * zeros = (vx_int16 *)calloc(total, sizeof(vx_int16));
+    if (!compact || !padded || !zeros) {
+        printf("ERROR: allocation failed\n");
+        free(compact); free(padded); free(zeros);
+        vxReleaseTensor(&tensor);
+        return errors + 1;
+    }
+    auto fill_guard = [&](vx_int16 * buf, vx_size count) { for (vx_size i = 0; i < count; i++) buf[i] = guard; };
+    auto value = [](vx_size i) { return (vx_int16)(i + 1); };
+    auto report = [&](const char * what, int mismatch) {
+        printf("STATUS: " VX_FMT_SIZE "-D %s: %s (%d mismatches)\n", n, what, mismatch ? "FAIL" : "PASS", mismatch);
+        if (mismatch) errors++;
+    };
+
+    // 1. write the whole tensor from a padded user buffer, read it back compact
+    {
+        fill_guard(padded, ptotal + guard_elems);
+        vx_size idx[6] = {0};
+        do {
+            vx_size off = 0;
+            for (vx_size d = 0; d < n; d++) off += pstride[d] * idx[d];
+            padded[off / sizeof(vx_int16)] = value(hr_index(idx, dims, n));
+        } while (hr_next(idx, dims, n));
+        CHECK_STATUS(vxCopyTensorPatch(tensor, n, NULL, NULL, pstride, padded, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+        fill_guard(compact, total + guard_elems);
+        CHECK_STATUS(vxCopyTensorPatch(tensor, n, NULL, NULL, cstride, compact, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+        int mismatch = 0;
+        for (vx_size i = 0; i < total; i++) if (compact[i] != value(i)) mismatch++;
+        report("padded-stride write", mismatch);
+    }
+
+    // 2. read the whole tensor into a padded user buffer: every element lands, padding is untouched
+    {
+        fill_guard(padded, ptotal + guard_elems);
+        CHECK_STATUS(vxCopyTensorPatch(tensor, n, NULL, NULL, pstride, padded, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+        int mismatch = 0;
+        vx_size landed = 0;
+        vx_size idx[6] = {0};
+        do {
+            vx_size off = 0;
+            for (vx_size d = 0; d < n; d++) off += pstride[d] * idx[d];
+            if (padded[off / sizeof(vx_int16)] != value(hr_index(idx, dims, n))) mismatch++;
+        } while (hr_next(idx, dims, n));
+        for (vx_size i = 0; i < ptotal + guard_elems; i++) if (padded[i] != guard) landed++;
+        if (landed != total) mismatch++;
+        report("padded-stride read", mismatch);
+    }
+
+    // patch restricted in dimension 0 and in the last dimension
+    vx_size start[6] = {1, 0, 0, 0, 0, 0}, end[6];
+    for (vx_size d = 0; d < n; d++) end[d] = dims[d];
+    end[0] = 2;
+    start[n - 1] = 1;
+
+    // 3. patch write: only elements inside the patch change
+    {
+        CHECK_STATUS(vxCopyTensorPatch(tensor, n, NULL, NULL, cstride, zeros, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+        fill_guard(compact, total + guard_elems);
+        for (vx_size i = 0; i < total; i++) compact[i] = -1;
+        CHECK_STATUS(vxCopyTensorPatch(tensor, n, start, end, cstride, compact, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+        fill_guard(compact, total + guard_elems);
+        CHECK_STATUS(vxCopyTensorPatch(tensor, n, NULL, NULL, cstride, compact, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+        int mismatch = 0;
+        vx_size idx[6] = {0};
+        do {
+            vx_int16 expected = hr_inside(idx, start, end, n) ? -1 : 0;
+            if (compact[hr_index(idx, dims, n)] != expected) mismatch++;
+        } while (hr_next(idx, dims, n));
+        report("dimension-0 patch write", mismatch);
+    }
+
+    // 4. patch read: only elements inside the patch are written to the user buffer
+    {
+        for (vx_size i = 0; i < total; i++) compact[i] = value(i);
+        CHECK_STATUS(vxCopyTensorPatch(tensor, n, NULL, NULL, cstride, compact, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+        fill_guard(compact, total + guard_elems);
+        CHECK_STATUS(vxCopyTensorPatch(tensor, n, start, end, cstride, compact, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+        int mismatch = 0;
+        vx_size idx[6] = {0};
+        do {
+            vx_size i = hr_index(idx, dims, n);
+            vx_int16 expected = hr_inside(idx, start, end, n) ? value(i) : guard;
+            if (compact[i] != expected) mismatch++;
+        } while (hr_next(idx, dims, n));
+        for (vx_size i = total; i < total + guard_elems; i++) if (compact[i] != guard) mismatch++;
+        report("dimension-0 patch read", mismatch);
+    }
+    CHECK_STATUS(vxReleaseTensor(&tensor));
+
+    // 5. view starting at dimension-0 index 1 of a larger master: writing the view sets exactly
+    //    the view's elements of the master
+    {
+        vx_size mdims[6] = {4, 2, 2, 2, 2, 2}, vstart[6] = {1, 0, 0, 0, 0, 0}, vend[6], vdims[6];
+        vx_size mtotal = 1, vtotal = 1, vstride[6];
+        for (vx_size d = 0; d < n; d++) {
+            vend[d] = (d == 0) ? 3 : mdims[d];
+            vdims[d] = vend[d] - vstart[d];
+            mtotal *= mdims[d];
+            vtotal *= vdims[d];
+            vstride[d] = (d == 0) ? sizeof(vx_int16) : vstride[d - 1] * vdims[d - 1];
+        }
+        vx_size mstride[6];
+        mstride[0] = sizeof(vx_int16);
+        for (vx_size d = 1; d < n; d++) mstride[d] = mstride[d - 1] * mdims[d - 1];
+        vx_tensor master = vxCreateTensor(context, n, mdims, VX_TYPE_INT16, 0);
+        CHECK_NULL(master, "vxCreateTensor master");
+        vx_int16 * mbuf = (vx_int16 *)calloc(mtotal, sizeof(vx_int16));
+        vx_int16 * vbuf = (vx_int16 *)malloc(vtotal * sizeof(vx_int16));
+        if (master && mbuf && vbuf) {
+            CHECK_STATUS(vxCopyTensorPatch(master, n, NULL, NULL, mstride, mbuf, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+            vx_tensor view = vxCreateTensorFromView(master, n, vstart, vend);
+            if (vxGetStatus((vx_reference)view) != VX_SUCCESS) {
+                printf("ERROR: vxCreateTensorFromView failed\n");
+                errors++;
+            }
+            else {
+                for (vx_size i = 0; i < vtotal; i++) vbuf[i] = value(i);
+                CHECK_STATUS(vxCopyTensorPatch(view, n, NULL, NULL, vstride, vbuf, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+                CHECK_STATUS(vxCopyTensorPatch(master, n, NULL, NULL, mstride, mbuf, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+                int mismatch = 0;
+                vx_size idx[6] = {0};
+                do {
+                    vx_int16 expected = 0;
+                    if (hr_inside(idx, vstart, vend, n)) {
+                        vx_size vidx[6];
+                        for (vx_size d = 0; d < n; d++) vidx[d] = idx[d] - vstart[d];
+                        expected = value(hr_index(vidx, vdims, n));
+                    }
+                    if (mbuf[hr_index(idx, mdims, n)] != expected) mismatch++;
+                } while (hr_next(idx, mdims, n));
+                report("view write", mismatch);
+                // and reading the view returns the same values
+                for (vx_size i = 0; i < vtotal; i++) vbuf[i] = guard;
+                CHECK_STATUS(vxCopyTensorPatch(view, n, NULL, NULL, vstride, vbuf, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+                mismatch = 0;
+                for (vx_size i = 0; i < vtotal; i++) if (vbuf[i] != value(i)) mismatch++;
+                report("view read", mismatch);
+                vxReleaseTensor(&view);
+            }
+        }
+        else {
+            errors++;
+        }
+        if (master) vxReleaseTensor(&master);
+        free(mbuf);
+        free(vbuf);
+    }
+
+    free(compact);
+    free(padded);
+    free(zeros);
+    return errors;
+}
+
+// ------------------------------------------------------------------
 // Test 11: vxQueryMetaFormatAttribute(VX_TENSOR_DIMS) round-trip
 // Exercises the meta-format query path from inside an output validator:
 // the validator sets the output tensor meta, then reads VX_TENSOR_NUMBER_OF_DIMS
@@ -810,6 +1019,8 @@ int main()
     errors += test_ModuleHandle(context);
     errors += test_ModuleInternalData(context);
     errors += test_CopyTensorPatchStrided(context);
+    for (vx_size n = 4; n <= 6; n++)
+        errors += test_CopyTensorPatchHighRank(context, n);
     errors += test_QueryMetaFormatTensorDims(context);
 
     vxReleaseContext(&context);

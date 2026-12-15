@@ -26,6 +26,8 @@ THE SOFTWARE.
 #include "vxEngine.h"
 #include "runvx_plugin_loader.h"
 #include <iostream>
+#include <cerrno>
+#include <climits>
 
 char buf[4096];
 // program and version
@@ -162,8 +164,16 @@ int main(int argc, char * argv[])
 				}
 			}
 			else if (!_strnicmp(argv[arg], "-warmup:", 8)) {
-				if (argv[arg][8] < '0' || argv[arg][8] > '9') { printf("ERROR: invalid -warmup option\n"); return -1; }
-				warmupFrames = atoi(&argv[arg][8]);
+				// a non-negative decimal integer that is the whole value (no sign, fraction or suffix)
+				const char * value = &argv[arg][8];
+				char * valueEnd = nullptr;
+				errno = 0;
+				long warmup = strtol(value, &valueEnd, 10);
+				if (*value < '0' || *value > '9' || *valueEnd != '\0' || errno == ERANGE || warmup > INT_MAX) {
+					printf("ERROR: invalid -warmup option: %s (expected a non-negative integer)\n", argv[arg]);
+					return -1;
+				}
+				warmupFrames = (int)warmup;
 			}
 			else if (!_strnicmp(argv[arg], "-affinity:", 10)) {
 				if (!_strnicmp(&argv[arg][10], "cpu", 3)) defaultTargetAffinity = AGO_TARGET_AFFINITY_CPU;

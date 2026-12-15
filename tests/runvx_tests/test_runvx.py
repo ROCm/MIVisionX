@@ -281,6 +281,7 @@ def timing_cases():
         Case("warmup-20-5", plain, args=["-v", "-frames:20", "-warmup:5"], check=check_warmup(20, 5)),
         Case("warmup-6-0", plain, args=["-v", "-frames:6", "-warmup:0"], check=check_warmup(6, 0)),
         Case("warmup-101-1", plain, args=["-v", "-frames:101", "-warmup:1"], check=check_warmup(101, 1)),
+        Case("warmup-leading-zero", plain, args=["-v", "-frames:8", "-warmup:03"], check=check_warmup(8, 3)),
     ]
 
     def none_measured(out, rc):
@@ -299,7 +300,10 @@ def timing_cases():
 
     cases.append(Case("warmup-all", plain, args=["-frames:5", "-warmup:10"], check=none_measured))
     cases.append(Case("warmup-off", plain, args=["-frames:3"], check=no_warmup))
-    cases.append(Case("warmup-invalid", plain, args=["-warmup:x"], check=expect_error(r"invalid -warmup option")))
+    # the value must be a whole non-negative integer: no suffix, fraction, sign or overflow
+    for i, bad in enumerate(("x", "", "5oops", "5.5", "-1", "+3", " 3", "3 ", "99999999999")):
+        cases.append(Case(f"warmup-invalid-{i}", plain, args=["-frames:3", f"-warmup:{bad}"],
+                          check=expect_error(r"invalid -warmup option")))
     return cases
 
 

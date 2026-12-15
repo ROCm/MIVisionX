@@ -22,6 +22,41 @@ THE SOFTWARE.
 
 #define _CRT_SECURE_NO_WARNINGS
 #include "vxTensor.h"
+#include <cfloat>
+#include <cmath>
+
+// m_dims, m_stride, m_start and m_end hold MAX_TENSOR_DIMENSIONS entries: reject larger counts
+// before a dimension list is parsed into them.
+static void CheckNumOfDims(vx_size num_of_dims, const char * desc)
+{
+	if (num_of_dims < 1 || num_of_dims > MAX_TENSOR_DIMENSIONS)
+		ReportError("ERROR: tensor num-of-dims " VX_FMT_SIZE " is out of range [1..%d]: %s\n", num_of_dims, MAX_TENSOR_DIMENSIONS, desc);
+}
+
+// IEEE binary16 to float, including zeros, subnormals, infinities and NaNs.
+static vx_float32 HalfToFloat(vx_uint16 h)
+{
+	vx_uint32 sign = (vx_uint32)(h & 0x8000) << 16, exponent = (h >> 10) & 0x1f, mantissa = h & 0x3ff, bits;
+	if (exponent == 0) {
+		if (mantissa == 0)
+			bits = sign;
+		else { // subnormal: normalize
+			exponent = 113;
+			while (!(mantissa & 0x400)) {
+				mantissa <<= 1;
+				exponent--;
+			}
+			bits = sign | (exponent << 23) | ((mantissa & 0x3ff) << 13);
+		}
+	}
+	else if (exponent == 31)
+		bits = sign | 0x7f800000 | (mantissa << 13);
+	else
+		bits = sign | ((exponent + 112) << 23) | (mantissa << 13);
+	vx_float32 value;
+	memcpy(&value, &bits, sizeof(value));
+	return value;
+}
 
 ///////////////////////////////////////////////////////////////////////
 // class CVxParamTensor
@@ -120,7 +155,9 @@ int CVxParamTensor::Initialize(vx_context context, vx_graph graph, const char * 
 			desc += 8;
 		}
 		char objType[64], data_type[64];
-		ioParams = ScanParameters(desc, "tensor:<num-of-dims>,{dims},<data-type>,<fixed-point-pos>", "s:D,L,s,d", objType, &m_num_of_dims, &m_num_of_dims, m_dims, data_type, &m_fixed_point_pos);
+		ioParams = ScanParameters(desc, "tensor:<num-of-dims>", "s:D", objType, &m_num_of_dims);
+		CheckNumOfDims(m_num_of_dims, desc);
+		ioParams = ScanParameters(ioParams, ",{dims},<data-type>,<fixed-point-pos>", ",L,s,d", &m_num_of_dims, m_dims, data_type, &m_fixed_point_pos);
 		m_data_type = ovxName2Enum(data_type);
 		if (isVirtual) {
 			m_tensor = vxCreateVirtualTensor(graph, m_num_of_dims, m_dims, m_data_type, m_fixed_point_pos);
@@ -131,7 +168,9 @@ int CVxParamTensor::Initialize(vx_context context, vx_graph graph, const char * 
 	}
 	else if (!_strnicmp(desc, "tensor-from-roi:", 16)) {
 		char objType[64], masterName[64];
-		ioParams = ScanParameters(desc, "tensor-from-view:<tensor>,<view>", "s:s,D,L,L", objType, masterName, &m_num_of_dims, &m_num_of_dims, m_start, &m_num_of_dims, m_end);
+		ioParams = ScanParameters(desc, "tensor-from-view:<tensor>,<num-of-dims>", "s:s,D", objType, masterName, &m_num_of_dims);
+		CheckNumOfDims(m_num_of_dims, desc);
+		ioParams = ScanParameters(ioParams, ",{start},{end}", ",L,L", &m_num_of_dims, m_start, &m_num_of_dims, m_end);
 		auto itMaster = m_paramMap->find(masterName);
 		if (itMaster == m_paramMap->end())
 			ReportError("ERROR: tensor [%s] doesn't exist for %s\n", masterName, desc);
@@ -140,8 +179,10 @@ int CVxParamTensor::Initialize(vx_context context, vx_graph graph, const char * 
 	}
 	else if (!_strnicmp(desc, "tensor-from-handle:", 19)) {
 		char objType[64], data_type[64], memory_type_str[64];
-		ioParams = ScanParameters(desc, "tensor-from-handle:<num-of-dims>,{dims},<data-type>,<fixed-point-pos>,{strides},<num-handles>,<memory-type>",
-			"s:D,L,s,d,L,D,s", objType, &m_num_of_dims, &m_num_of_dims, m_dims, data_type, &m_fixed_point_pos, &m_num_of_dims, m_stride, &m_num_handles, memory_type_str);
+		ioParams = ScanParameters(desc, "tensor-from-handle:<num-of-dims>", "s:D", objType, &m_num_of_dims);
+		CheckNumOfDims(m_num_of_dims, desc);
+		ioParams = ScanParameters(ioParams, ",{dims},<data-type>,<fixed-point-pos>,{strides},<num-handles>,<memory-type>",
+			",L,s,d,L,D,s", &m_num_of_dims, m_dims, data_type, &m_fixed_point_pos, &m_num_of_dims, m_stride, &m_num_handles, memory_type_str);
 		if(m_num_handles > MAX_BUFFER_HANDLES)
 			ReportError("ERROR: num-handles is out of range: " VX_FMT_SIZE " (must be less than %d)\n", m_num_handles, MAX_BUFFER_HANDLES);
 		m_data_type = ovxName2Enum(data_type);
@@ -211,6 +252,7 @@ int CVxParamTensor::InitializeIO(vx_context context, vx_graph graph, vx_referenc
 	m_vxObjRef = ref;
 	m_tensor = (vx_tensor)m_vxObjRef;
 	ERROR_CHECK(vxQueryTensor(m_tensor, VX_TENSOR_NUMBER_OF_DIMS, &m_num_of_dims, sizeof(m_num_of_dims)));
+	CheckNumOfDims(m_num_of_dims, GetVxObjectName());
 	ERROR_CHECK(vxQueryTensor(m_tensor, VX_TENSOR_DIMS, &m_dims, sizeof(m_dims[0])*m_num_of_dims));
 	ERROR_CHECK(vxQueryTensor(m_tensor, VX_TENSOR_DATA_TYPE, &m_data_type, sizeof(m_data_type)));
 	ERROR_CHECK(vxQueryTensor(m_tensor, VX_TENSOR_FIXED_POINT_POSITION, &m_fixed_point_pos, sizeof(vx_uint8)));
@@ -298,11 +340,12 @@ int CVxParamTensor::InitializeIO(vx_context context, vx_graph graph, vx_referenc
 				for(int i = 1; i < count; i++) {
 					memcpy(m_data + i * size, m_data, size);
 				}
-				vx_status status = vxCopyTensorPatch(m_tensor, m_num_of_dims, nullptr, nullptr, m_stride, m_data, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST);
 				fclose(fp);
-				if (status != VX_SUCCESS)
-					ReportError("ERROR: vxCopyTensorPatch: write failed (%d)\n", status);
 			}
+			// copy the initial values (file or @fill) into the tensor
+			vx_status status = vxCopyTensorPatch(m_tensor, m_num_of_dims, nullptr, nullptr, m_stride, m_data, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST);
+			if (status != VX_SUCCESS)
+				ReportError("ERROR: vxCopyTensorPatch: write failed (%d)\n", status);
 		}
 		else if (!_stricmp(ioType, "write"))
 		{ // write request syntax: write,<fileName>[,ascii|binary]
@@ -321,6 +364,8 @@ int CVxParamTensor::InitializeIO(vx_context context, vx_graph graph, vx_referenc
 		{ // write request syntax: compare,<fileName>[,ascii|binary]
 			m_fileNameCompare.assign(RootDirUpdated(fileName));
 			m_compareFileIsBinary = true;
+			// Without limits the compare is exact. With one limit the other is unlimited; both can be given.
+			bool maxErrorSpecified = false, avgErrorSpecified = false;
 			while (*io_params == ',') {
 				char option[64];
 				io_params = ScanParameters(io_params, ",binary|maxerr=<value>|avgerr=<value>", ",s", option);
@@ -329,14 +374,16 @@ int CVxParamTensor::InitializeIO(vx_context context, vx_graph graph, vx_referenc
 				}
 				else if (!_strnicmp(option, "maxerr=", 7)) {
 					m_maxErrorLimit = (float)atof(&option[7]);
-					m_avgErrorLimit = 1e20f;
+					maxErrorSpecified = true;
 				}
 				else if (!_strnicmp(option, "avgerr=", 7)) {
 					m_avgErrorLimit = (float)atof(&option[7]);
-					m_maxErrorLimit = 1e20f;
+					avgErrorSpecified = true;
 				}
 				else ReportError("ERROR: invalid tensor compare option: %s\n", option);
 			}
+			if (maxErrorSpecified && !avgErrorSpecified) m_avgErrorLimit = 1e20f;
+			if (avgErrorSpecified && !maxErrorSpecified) m_maxErrorLimit = 1e20f;
 		}
 		else if (!_stricmp(ioType, "directive") && (!_stricmp(fileName, "VX_DIRECTIVE_AMD_COPY_TO_OPENCL") || !_stricmp(fileName, "sync-cl-write"))) {
 			m_useSyncOpenCLWriteDirective = true;
@@ -440,7 +487,7 @@ int CVxParamTensor::WriteFrame(int frameNumber)
 			12 + 4 * (vx_uint32)m_num_of_dims + 4,
 			(vx_uint32)m_num_of_dims
 		};
-		vx_uint32 h2[4] = { 0 };
+		vx_uint32 h2[MAX_TENSOR_DIMENSIONS + 1] = { 0 };
 		for(size_t i = 0; i < m_num_of_dims; i++)
 			h2[i] = (vx_uint32)m_dims[m_num_of_dims-1-i];
 		if(m_num_of_dims == 1) {
@@ -509,124 +556,98 @@ int CVxParamTensor::CompareFrame(int frameNumber)
 	if (status != VX_SUCCESS)
 		ReportError("ERROR: vxMapTensorPatch: read failed (%d)\n", status);
 
+	// visit every row (dimension 0) of the tensor, for any number of dimensions;
+	// fn(mapped row, reference row) returns false to stop
+	auto forEachRow = [&](auto fn) {
+		vx_size index[MAX_TENSOR_DIMENSIONS] = { 0 };
+		for (;;) {
+			vx_size roffset = 0, doffset = 0;
+			for (vx_size d = 1; d < m_num_of_dims; d++) {
+				roffset += m_stride[d] * index[d];
+				doffset += stride[d] * index[d];
+			}
+			if (!fn(ptr + doffset, m_data + roffset))
+				return;
+			vx_size d = 1;
+			for (; d < m_num_of_dims; d++) {
+				if (++index[d] < m_dims[d])
+					break;
+				index[d] = 0;
+			}
+			if (d >= m_num_of_dims)
+				return;
+		}
+	};
+	vx_size count = 1;
+	for (vx_size d = 0; d < m_num_of_dims; d++)
+		count *= m_dims[d];
+
+	// maxerr limits the largest absolute difference, avgerr the mean of the squared differences
 	bool mismatchDetected = false;
 	if (m_data_type == VX_TYPE_INT16) {
 		vx_int32 maxError = 0;
 		vx_int64 sumError = 0;
-		for (vx_size d3 = 0; d3 < m_dims[3]; d3++) {
-			for (vx_size d2 = 0; d2 < m_dims[2]; d2++) {
-				for (vx_size d1 = 0; d1 < m_dims[1]; d1++) {
-					vx_size roffset = m_stride[3] * d3 + m_stride[2] * d2 + m_stride[1] * d1;
-					vx_size doffset = stride[3] * d3 + stride[2] * d2 + stride[1] * d1;
-					const vx_int16 * buf1 = (const vx_int16 *)(((vx_uint8 *)ptr) + doffset);
-					const vx_int16 * buf2 = (const vx_int16 *)(m_data + roffset);
-					for (vx_size d0 = 0; d0 < m_dims[0]; d0++) {
-						vx_int32 v1 = buf1[d0];
-						vx_int32 v2 = buf2[d0];
-						vx_int32 d = v1 - v2;
-						d = (d < 0) ? -d : d;
-						maxError = (d > maxError) ? d : maxError;
-						sumError += (long) d * d;
-					}
-				}
+		forEachRow([&](const vx_uint8 * row, const vx_uint8 * ref) {
+			const vx_int16 * buf1 = (const vx_int16 *)row;
+			const vx_int16 * buf2 = (const vx_int16 *)ref;
+			for (vx_size d0 = 0; d0 < m_dims[0]; d0++) {
+				vx_int32 d = (vx_int32)buf1[d0] - (vx_int32)buf2[d0];
+				d = (d < 0) ? -d : d;
+				maxError = (d > maxError) ? d : maxError;
+				sumError += (vx_int64)d * d;
 			}
-		}
-		vx_size count = m_dims[0] * m_dims[1] * m_dims[2] * m_dims[3];
+			return true;
+		});
 		float avgError = (float)sumError / (float)count;
-		mismatchDetected = true;
-		if (((float)maxError <= m_maxErrorLimit) && ((float)avgError <= m_avgErrorLimit))
-		    mismatchDetected = false;
+		mismatchDetected = !(((float)maxError <= m_maxErrorLimit) && (avgError <= m_avgErrorLimit));
 		if (mismatchDetected)
 			printf("ERROR: tensor COMPARE MISMATCHED [max-err: %d] [avg-err: %.6f] for %s with frame#%d of %s\n", maxError, avgError, GetVxObjectName(), frameNumber, fileName);
 		else if (m_verbose)
 			printf("OK: tensor COMPARE MATCHED [max-err: %d] [avg-err: %.6f] for %s with frame#%d of %s\n", maxError, avgError, GetVxObjectName(), frameNumber, fileName);
 	}
-	else if (m_data_type == VX_TYPE_FLOAT32) {
+	else if (m_data_type == VX_TYPE_FLOAT32 || m_data_type == VX_TYPE_FLOAT16) {
+		const bool isHalf = (m_data_type == VX_TYPE_FLOAT16);
 		vx_float32 maxError = 0;
 		vx_float64 sumError = 0;
-		for (vx_size d3 = 0; d3 < m_dims[3]; d3++) {
-			for (vx_size d2 = 0; d2 < m_dims[2]; d2++) {
-				for (vx_size d1 = 0; d1 < m_dims[1]; d1++) {
-					vx_size roffset = m_stride[3] * d3 + m_stride[2] * d2 + m_stride[1] * d1;
-					vx_size doffset = stride[3] * d3 + stride[2] * d2 + stride[1] * d1;
-					const vx_float32 * buf1 = (const vx_float32 *)(((vx_uint8 *)ptr) + doffset);
-					const vx_float32 * buf2 = (const vx_float32 *)(m_data + roffset);
-					for (vx_size d0 = 0; d0 < m_dims[0]; d0++) {
-						vx_float32 v1 = buf1[d0];
-						vx_float32 v2 = buf2[d0];
-						vx_float32 d = v1 - v2;
-						d = (d < 0) ? -d : d;
-						maxError = (d > maxError) ? d : maxError;
-						sumError += (double) d * d;
-					}
+		forEachRow([&](const vx_uint8 * row, const vx_uint8 * ref) {
+			for (vx_size d0 = 0; d0 < m_dims[0]; d0++) {
+				vx_float32 v1, v2;
+				if (isHalf) {
+					v1 = HalfToFloat(((const vx_uint16 *)row)[d0]);
+					v2 = HalfToFloat(((const vx_uint16 *)ref)[d0]);
 				}
+				else {
+					v1 = ((const vx_float32 *)row)[d0];
+					v2 = ((const vx_float32 *)ref)[d0];
+				}
+				vx_float32 d = 0;
+				if (!(v1 == v2 || (v1 != v1 && v2 != v2))) { // not equal (equal infinities and two NaNs match)
+					d = fabsf(v1 - v2);
+					if (!(d <= FLT_MAX)) d = INFINITY; // a NaN against a number, or an infinity
+				}
+				maxError = (d > maxError) ? d : maxError;
+				sumError += (double)d * d;
 			}
-		}
-		vx_size count = m_dims[0] * m_dims[1] * m_dims[2] * m_dims[3];
-		float avgError = (float)sumError / (float)count;
-		mismatchDetected = true;
-		if ((maxError <= m_maxErrorLimit) && (avgError <= m_avgErrorLimit))
-		    mismatchDetected = false;
+			return true;
+		});
+		float avgError = (float)(sumError / (double)count);
+		mismatchDetected = !((maxError <= m_maxErrorLimit) && (avgError <= m_avgErrorLimit));
 		if (mismatchDetected)
 			printf("ERROR: tensor COMPARE MISMATCHED [max-err: %.6f] [avg-err: %.6f] for %s with frame#%d of %s\n", maxError, avgError, GetVxObjectName(), frameNumber, fileName);
 		else if (m_verbose)
 			printf("OK: tensor COMPARE MATCHED [max-err: %.6f] [avg-err: %.6f] for %s with frame#%d of %s\n", maxError, avgError, GetVxObjectName(), frameNumber, fileName);
 	}
-	else if (m_data_type == VX_TYPE_FLOAT16) {
-		vx_float32 maxError = 0;
-		vx_float64 sumError = 0;
-		for (vx_size d3 = 0; d3 < m_dims[3]; d3++) {
-			for (vx_size d2 = 0; d2 < m_dims[2]; d2++) {
-				for (vx_size d1 = 0; d1 < m_dims[1]; d1++) {
-					vx_size roffset = m_stride[3] * d3 + m_stride[2] * d2 + m_stride[1] * d1;
-					vx_size doffset = stride[3] * d3 + stride[2] * d2 + stride[1] * d1;
-					const vx_uint16 * buf1 = (const vx_uint16 *)(((vx_uint8 *)ptr) + doffset);
-					const vx_uint16 * buf2 = (const vx_uint16 *)(m_data + roffset);
-					for (vx_size d0 = 0; d0 < m_dims[0]; d0++) {
-						vx_uint16 h1 = buf1[d0];
-						vx_uint16 h2 = buf2[d0];
-						vx_uint32 d1 = ((h1 & 0x8000) << 16) | (((h1 & 0x7c00) + 0x1c000) << 13) | ((h1 & 0x03ff) << 13);
-						vx_uint32 d2 = ((h2 & 0x8000) << 16) | (((h2 & 0x7c00) + 0x1c000) << 13) | ((h2 & 0x03ff) << 13);
-						vx_float32 v1 = *(float *)&d1;
-						vx_float32 v2 = *(float *)&d2;
-						vx_float32 d = v1 - v2;
-						d = (d < 0) ? -d : d;
-						maxError = (d > maxError) ? d : maxError;
-						sumError += (double) d * d;
-					}
-				}
+	else { // other types: exact compare
+		forEachRow([&](const vx_uint8 * row, const vx_uint8 * ref) {
+			if (memcmp(row, ref, m_stride[0] * m_dims[0])) {
+				mismatchDetected = true;
+				return false;
 			}
-		}
-		vx_size count = m_dims[0] * m_dims[1] * m_dims[2] * m_dims[3];
-		float avgError = (float)sumError / (float)count;
-		mismatchDetected = true;
-		if ((maxError <= m_maxErrorLimit) && (avgError <= m_avgErrorLimit))
-		    mismatchDetected = false;
-		if (mismatchDetected)
-			printf("ERROR: tensor COMPARE MISMATCHED [max-err: %.6f] [avg-err: %.6f] for %s with frame#%d of %s\n", maxError, avgError, GetVxObjectName(), frameNumber, fileName);
-		else if (m_verbose)
-			printf("OK: tensor COMPARE MATCHED [max-err: %.6f] [avg-err: %.6f] for %s with frame#%d of %s\n", maxError, avgError, GetVxObjectName(), frameNumber, fileName);
-	}
-	else {
-		for (vx_size d3 = 0; d3 < m_dims[3]; d3++) {
-			for (vx_size d2 = 0; d2 < m_dims[2]; d2++) {
-				for (vx_size d1 = 0; d1 < m_dims[1]; d1++) {
-					vx_size roffset = m_stride[3] * d3 + m_stride[2] * d2 + m_stride[1] * d1;
-					vx_size doffset = stride[3] * d3 + stride[2] * d2 + stride[1] * d1;
-					if (memcpy(((vx_uint8 *)ptr) + doffset, m_data + roffset, stride[0] * m_dims[0])) {
-						mismatchDetected = true;
-						break;
-					}
-				}
-				if (mismatchDetected)
-					break;
-			}
-			if (mismatchDetected)
-				break;
-		}
+			return true;
+		});
 		if (mismatchDetected)
 			printf("ERROR: tensor COMPARE MISMATCHED for %s with frame#%d of %s\n", GetVxObjectName(), frameNumber, fileName);
-		else if (m_verbose) 
+		else if (m_verbose)
 			printf("OK: tensor COMPARE MATCHED for %s with frame#%d of %s\n", GetVxObjectName(), frameNumber, fileName);
 	}
 

@@ -10265,6 +10265,38 @@ VX_API_ENTRY vx_status VX_API_CALL vxQueryTensor(vx_tensor tensor, vx_enum attri
     return status;
 }
 
+// Row-by-row (dimension 0) copy between a tensor and user memory for every dimension of the patch
+// [start, end): dimensions 1 .. num_of_dims-1 are walked, so 5-D and 6-D tensors are copied in full,
+// and each row copies only the patch's [start[0], end[0]) elements. Offsets keep the established
+// convention: absolute indices for both the tensor and the user buffer.
+static void agoCopyTensorRows(AgoData * data, vx_size num_of_dims, const vx_size * start, const vx_size * end,
+                              const vx_size * user_stride, vx_uint8 * user_ptr, bool toUser)
+{
+    vx_size size0 = data->u.tensor.stride[0] * (end[0] - start[0]);
+    vx_size index[AGO_MAX_TENSOR_DIMENSIONS];
+    for (vx_size i = 0; i < num_of_dims; i++)
+        index[i] = start[i];
+    for (;;) {
+        vx_size offset = 0, uoffset = 0;
+        for (vx_size i = 0; i < num_of_dims; i++) {
+            offset += data->u.tensor.stride[i] * index[i];
+            uoffset += user_stride[i] * index[i];
+        }
+        if (toUser)
+            memcpy(user_ptr + uoffset, data->buffer + offset, size0);
+        else
+            memcpy(data->buffer + offset, user_ptr + uoffset, size0);
+        vx_size i = 1;
+        for (; i < num_of_dims; i++) {
+            if (++index[i] < end[i])
+                break;
+            index[i] = start[i];
+        }
+        if (i >= num_of_dims)
+            break;
+    }
+}
+
 /*! \brief Allows the application to copy a view patch from/into an tensor object .
  * \param [in] tensor The reference to the tensor object that is the source or the
  * destination of the copy.
@@ -10366,24 +10398,7 @@ VX_API_ENTRY vx_status VX_API_CALL vxCopyTensorPatch(vx_tensor tensor, vx_size n
                     memcpy(user_ptr, data->buffer, size);
                 }
                 else {
-                    vx_size size0 = data->u.tensor.stride[0] * data->u.tensor.dims[0];
-                    for (vx_size d3 = start[3]; d3 < end[3]; d3++) {
-                        for (vx_size d2 = start[2]; d2 < end[2]; d2++) {
-                            for (vx_size d1 = start[1]; d1 < end[1]; d1++) {
-                                vx_size offset =
-                                    data->u.tensor.stride[3] * d3 +
-                                    data->u.tensor.stride[2] * d2 +
-                                    data->u.tensor.stride[1] * d1 +
-                                    data->u.tensor.stride[0] * start[0];
-                                vx_size uoffset =
-                                    user_stride[3] * d3 +
-                                    user_stride[2] * d2 +
-                                    user_stride[1] * d1 +
-                                    user_stride[0] * start[0];
-                                memcpy(((vx_uint8 *)user_ptr) + uoffset, data->buffer + offset, size0);
-                            }
-                        }
-                    }
+                    agoCopyTensorRows(data, num_of_dims, start, end, user_stride, (vx_uint8 *)user_ptr, true);
                 }
             }
             else {
@@ -10391,24 +10406,7 @@ VX_API_ENTRY vx_status VX_API_CALL vxCopyTensorPatch(vx_tensor tensor, vx_size n
                     memcpy(data->buffer, user_ptr, size);
                 }
                 else {
-                    vx_size size0 = data->u.tensor.stride[0] * data->u.tensor.dims[0];
-                    for (vx_size d3 = start[3]; d3 < end[3]; d3++) {
-                        for (vx_size d2 = start[2]; d2 < end[2]; d2++) {
-                            for (vx_size d1 = start[1]; d1 < end[1]; d1++) {
-                                vx_size offset =
-                                    data->u.tensor.stride[3] * d3 +
-                                    data->u.tensor.stride[2] * d2 +
-                                    data->u.tensor.stride[1] * d1 +
-                                    data->u.tensor.stride[0] * start[0];
-                                vx_size uoffset =
-                                    user_stride[3] * d3 +
-                                    user_stride[2] * d2 +
-                                    user_stride[1] * d1 +
-                                    user_stride[0] * start[0];
-                                memcpy(data->buffer + offset, ((vx_uint8 *)user_ptr) + uoffset, size0);
-                            }
-                        }
-                    }
+                    agoCopyTensorRows(data, num_of_dims, start, end, user_stride, (vx_uint8 *)user_ptr, false);
                 }
                 // update sync flags
                 dataToSync->buffer_sync_flags &= ~AGO_BUFFER_SYNC_FLAG_DIRTY_MASK;

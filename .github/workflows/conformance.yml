@@ -779,6 +779,11 @@ jobs:
             --num_frames 10 \
             --backend_type CPU \
             --hidden no
+      - name: Run RunVX tensor and timing tests
+        run: |
+          export LD_LIBRARY_PATH=${{ github.workspace }}/install/lib
+          export LLVM_PROFILE_FILE=${{ github.workspace }}/profraw/runvx_%p.profraw
+          python3 tests/runvx_tests/test_runvx.py --runvx ${{ github.workspace }}/install/bin/runvx
       - name: Upload profraw
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

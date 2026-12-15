@@ -461,6 +461,15 @@ if(Python3_FOUND)
           --runvx ${RUNVX_EXECUTABLE}
           WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     )
+
+    # 16_e - RunVX tensor init / compare (fill, 5-D and 6-D, views, FLOAT16, maxerr+avgerr)
+    # and -warmup timing statistics. See tests/runvx_tests/test_runvx.py.
+    add_test(NAME runvx_tensor_timing_tests
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/runvx_tests/test_runvx.py
+          --runvx ${RUNVX_EXECUTABLE}
+          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    )
+    set_property(TEST runvx_tensor_timing_tests PROPERTY ENVIRONMENT "AGO_DEFAULT_TARGET=CPU")
   endif()
 endif(Python3_FOUND)
 

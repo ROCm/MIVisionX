@@ -78,7 +78,7 @@ class Defaults:
 
     CTS_REPO: str = "https://github.com/KhronosGroup/OpenVX-cts.git"
     CTS_BRANCH: str = "openvx_1.3.2"
-    HIP_LIB: str = "/opt/rocm/lib/libamdhip64.so"
+    HIP_LIB: str = os.path.join(os.environ.get("ROCM_PATH", "/opt/rocm"), "lib", "libamdhip64.so")
     LINUX_LINK_LIBS: Tuple[str, ...] = ("pthread", "dl", "m", "rt")
     PARALLEL_JOBS: int = 8
     VALID_BACKENDS: Tuple[str, ...] = ("ALL", "HOST", "HIP", "OCL")

@@ -1284,6 +1284,12 @@ jobs:
             --num_frames 10 \
             --backend_type HIP \
             --hidden no
+      - name: Run RunVX tensor and timing tests
+        run: |
+          export LD_LIBRARY_PATH=$GITHUB_WORKSPACE/install/lib:${ROCM_PATH}/lib
+          export HIP_VISIBLE_DEVICES=0
+          export LLVM_PROFILE_FILE=$GITHUB_WORKSPACE/profraw/runvx_%p.profraw
+          python3 tests/runvx_tests/test_runvx.py --runvx $GITHUB_WORKSPACE/install/bin/runvx
       - name: Upload profraw
         # Coverage data is best-effort: a transient GitHub artifact-service
         # upload timeout must not fail an otherwise-passing test job (the

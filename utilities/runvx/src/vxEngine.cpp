@@ -414,26 +414,30 @@ int CVxEngine::ProcessGraph(std::vector<const char *> * graphNameList, size_t be
 				ReportError("ERROR: vxProcessGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex], status, ovxEnum2Name(status));
 		}
 		else {
-			// schedule all graph
-			for (size_t i = 0; i < graphObjList.size(); i++) {
-				status = vxScheduleGraph(graphObjList[i]);
-				if (status)
-					ReportError("ERROR: vxScheduleGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex+i], status, ovxEnum2Name(status));
+			// schedule all graphs; stop at the first graph that cannot be scheduled
+			size_t numScheduled = 0;
+			vx_status scheduleFailure = VX_SUCCESS;
+			for (; numScheduled < graphObjList.size(); numScheduled++) {
+				scheduleFailure = vxScheduleGraph(graphObjList[numScheduled]);
+				if (scheduleFailure != VX_SUCCESS)
+					break;
 			}
-			// wait for all graphs to complete. A failure is remembered rather
-			// than reported at once, so that every scheduled graph is drained
-			// before the error is thrown: a shell session resumes accepting
-			// commands after the throw, and those commands must not touch data
-			// that a still-running graph is working on.
+			// wait for every graph that was scheduled. A failure (of scheduling or
+			// of a graph) is remembered rather than reported at once, so that every
+			// scheduled graph is drained before the error is thrown: a shell session
+			// resumes accepting commands after the throw, and those commands must
+			// not touch data that a still-running graph is working on.
 			vx_status firstFailure = VX_SUCCESS;
 			size_t firstFailureIndex = 0;
-			for (size_t i = 0; i < graphObjList.size(); i++) {
+			for (size_t i = 0; i < numScheduled; i++) {
 				status = vxWaitGraph(graphObjList[i]);
 				if (status && firstFailure == VX_SUCCESS) {
 					firstFailure = status;
 					firstFailureIndex = i;
 				}
 			}
+			if (scheduleFailure != VX_SUCCESS)
+				ReportError("ERROR: vxScheduleGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex + numScheduled], scheduleFailure, ovxEnum2Name(scheduleFailure));
 			if (firstFailure != VX_SUCCESS)
 				ReportError("ERROR: vxWaitGraph(%s) failed (%d:%s)\n", !graphNameList ? "" : (*graphNameList)[beginIndex + firstFailureIndex], firstFailure, ovxEnum2Name(firstFailure));
 		}

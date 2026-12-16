@@ -1263,11 +1263,17 @@ int agoGetDataFromDescription(AgoContext * acontext, AgoGraph * agraph, AgoData 
         vx_rectangle_t rect = data->u.img.rect_roi;
         // traverse and link ROI to top-level image
         AgoData * dataMaster = agoFindDataByName(acontext, agraph, master_name);
-        // the ROI addresses the parent's buffer, so the rectangle must be a non-empty region inside the parent
-        if (dataMaster && dataMaster->ref.type == VX_TYPE_IMAGE && dataMaster->u.img.width && dataMaster->u.img.height &&
-            (rect.start_x >= rect.end_x || rect.start_y >= rect.end_y || rect.end_x > dataMaster->u.img.width || rect.end_y > dataMaster->u.img.height)) {
-            agoAddLogEntry(&dataMaster->ref, VX_FAILURE, "ERROR: agoGetDataFromDescription: image-roi: rectangle (%u,%u)-(%u,%u) is not inside the %ux%u parent image %s\n",
-                           rect.start_x, rect.start_y, rect.end_x, rect.end_y, dataMaster->u.img.width, dataMaster->u.img.height, master_name);
+        // the ROI addresses the parent's buffer: the rectangle must be non-empty and, along each dimension whose
+        // size is known, inside the parent
+        vx_uint32 parentWidth = 0, parentHeight = 0;
+        if (dataMaster && dataMaster->ref.type == VX_TYPE_IMAGE) {
+            parentWidth = dataMaster->u.img.width;
+            parentHeight = dataMaster->u.img.height;
+        }
+        if (rect.start_x >= rect.end_x || rect.start_y >= rect.end_y ||
+            (parentWidth && rect.end_x > parentWidth) || (parentHeight && rect.end_y > parentHeight)) {
+            agoAddLogEntry(&data->ref, VX_FAILURE, "ERROR: agoGetDataFromDescription: image-roi: rectangle (%u,%u)-(%u,%u) is empty or not inside the %ux%u parent image %s\n",
+                           rect.start_x, rect.start_y, rect.end_x, rect.end_y, parentWidth, parentHeight, master_name);
             return -1;
         }
         while (dataMaster && dataMaster->ref.type == VX_TYPE_IMAGE && dataMaster->u.img.isROI) {

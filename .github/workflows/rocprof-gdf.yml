@@ -213,6 +213,13 @@ jobs:
       - name: Make runvx executable
         run: chmod +x "$GITHUB_WORKSPACE/build/bin/runvx"
 
+      # rocprofv3 needs the GPU (/dev/kfd) even for CPU-affinity runs; on a runner
+      # where it is unusable every GDF hangs until the per-GDF timeout, so fail fast.
+      - name: Validate ROCm
+        run: |
+          rocminfo
+          amd-smi || true
+
       - name: Run GDF tests under rocprof
         run: |
           python3 .github/scripts/run_rocprof_gdf.py \

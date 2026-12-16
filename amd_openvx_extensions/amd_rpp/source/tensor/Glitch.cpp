@@ -208,7 +208,10 @@ static vx_status VX_CALLBACK uninitializeGlitch(vx_node node, const vx_reference
     delete[] data->pYOffsetB;
     if (data->deviceType == AGO_TARGET_AFFINITY_GPU) {
 #if ENABLE_HIP
-        hipHostFree(data->pRgbOffsets);
+        hipError_t err = hipHostFree(data->pRgbOffsets);
+        if (err != hipSuccess) {
+            std::cerr << "ERROR: hipHostFree failed: " << hipGetErrorString(err) << std::endl;
+        }
 #endif
     } else {
         delete[] data->pRgbOffsets;

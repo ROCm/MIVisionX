@@ -125,7 +125,10 @@ static void freeFrameBuffer(Rpp32u deviceType, void *pBuffer) {
         return;
     if (deviceType == AGO_TARGET_AFFINITY_GPU) {
 #if ENABLE_HIP
-        hipHostFree(pBuffer);
+        hipError_t err = hipHostFree(pBuffer);
+        if (err != hipSuccess) {
+            std::cerr << "ERROR: hipHostFree failed: " << hipGetErrorString(err) << std::endl;
+        }
 #endif
     } else {
         delete[] static_cast<char *>(pBuffer);

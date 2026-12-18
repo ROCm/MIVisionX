@@ -248,7 +248,7 @@ vx_matrix perspective(Env &e)
 vx_remap remapTable(Env &e, vx_uint32 sw, vx_uint32 sh, vx_uint32 dw, vx_uint32 dh)
 {
     vx_remap r = (vx_remap)e.keep((vx_reference)vxCreateRemap(e.ctx, sw, sh, dw, dh));
-    std::vector<vx_coordinates2df_t> pts(dw * dh);
+    std::vector<vx_coordinates2df_t> pts((size_t)dw * dh);
     for (vx_uint32 y = 0; y < dh; y++)
         for (vx_uint32 x = 0; x < dw; x++) {
             pts[y * dw + x].x = x * 0.93f + 1.3f + 0.2f * (y & 3);
@@ -394,7 +394,7 @@ std::vector<Case> buildCases()
     for (int k : { 3, 5, 7 })
         cs.push_back({ "convolve " + std::to_string(k) + "x" + std::to_string(k), [k](Env &e) {
             vx_convolution c = (vx_convolution)e.keep((vx_reference)vxCreateConvolution(e.ctx, k, k));
-            std::vector<vx_int16> co(k * k);
+            std::vector<vx_int16> co((size_t)k * k);
             for (int i = 0; i < k * k; i++) co[i] = (vx_int16)((i * 5) % 9 - 3);
             vxCopyConvolutionCoefficients(c, co.data(), VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST);
             vx_uint32 sc = 8;

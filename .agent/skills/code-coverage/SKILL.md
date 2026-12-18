@@ -100,7 +100,7 @@ All scripts live in `scripts/` and read `scripts/env.sh`. Defaults: `WORK=$HOME/
 ```bash
 export GPU_ARCH=gfx1100          # your GPU
 export WORK=$HOME/ovx_cov_run1   # use a NEW dir per run (default $HOME/ovx_cov can collide with older runs)
-S=.claude/skills/code-coverage/scripts
+S=.agent/skills/code-coverage/scripts
 
 bash $S/00_get_cts.sh    # CTS from private GitLab (ReqTags) or, if no access, public GitHub (no ReqTags)
 bash $S/01_build.sh      # MIVisionX (HIP, Debug, coverage) + CTS (Vision + ReqTags if present + Pipelining + Streaming)

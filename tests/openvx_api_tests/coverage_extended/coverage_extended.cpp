@@ -44,12 +44,40 @@ vx_context ceCreateContext()
     return context;
 }
 
+// temporary files live in one private directory (mode 0700, created by mkdtemp under /tmp, not taken from the
+// environment) that is removed at exit; tags are fixed strings chosen by the sections
+static char g_tempDir[64];
+static pid_t g_tempDirOwner;
+
+static void ceRemoveTempDir()
+{
+    if (g_tempDir[0] && getpid() == g_tempDirOwner) rmdir(g_tempDir);   // only empty: each user removes its file
+}
+
 std::string ceTempPath(const char *tag)
 {
-    const char *dir = getenv("TMPDIR");
-    char path[512];
-    snprintf(path, sizeof(path), "%s/ce_%d_%s", (dir && *dir) ? dir : "/tmp", (int)getpid(), tag);
-    return path;
+    if (!g_tempDir[0]) {
+        snprintf(g_tempDir, sizeof(g_tempDir), "/tmp/ce_XXXXXX");
+        if (!mkdtemp(g_tempDir)) { fprintf(stderr, "ERROR: mkdtemp failed\n"); exit(2); }
+        g_tempDirOwner = getpid();
+        atexit(ceRemoveTempDir);
+    }
+    return std::string(g_tempDir) + "/" + tag;
+}
+
+// create (or truncate) a file readable and writable only by the owner
+int ceCreateFile(const std::string &path)
+{
+    return open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+}
+
+bool ceWriteFile(const std::string &path, const char *text)
+{
+    int fd = ceCreateFile(path);
+    if (fd < 0) return false;
+    size_t len = strlen(text);
+    bool ok = write(fd, text, len) == (ssize_t)len;
+    return (close(fd) == 0) && ok;
 }
 
 // run fn(arg) with stdout redirected to a temporary file and return what it printed
@@ -58,7 +86,7 @@ std::string ceCaptureStdout(void (*fn)(void *), void *arg)
     std::string path = ceTempPath("stdout.txt");
     fflush(stdout);
     int saved = dup(1);
-    int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int fd = ceCreateFile(path);
     if (saved < 0 || fd < 0) { if (fd >= 0) close(fd); if (saved >= 0) close(saved); fn(arg); return ""; }
     dup2(fd, 1); close(fd);
     fn(arg);

@@ -90,11 +90,8 @@ vx_int32 readScalarI32(vx_scalar s)
 void testControlConstructs(vx_context ctx)
 {
     std::string sub = ceTempPath("sub.gdf");
-    {   // sub-graph loaded through the "file" command; SUBW comes from /def-var on the file line
-        FILE *fp = fopen(sub.c_str(), "w");
-        fprintf(fp, "def-var-default SUBW 8\ndata cc_sub = scalar:INT32,$SUBW:from_file\n");
-        fclose(fp);
-    }
+    // sub-graph loaded through the "file" command; SUBW comes from /def-var on the file line
+    if (!ceWriteFile(sub, "def-var-default SUBW 8\ndata cc_sub = scalar:INT32,$SUBW:from_file\n")) CHECK(false, "write %s", sub.c_str());
     std::string gdf =
         "# comment line, followed by an empty line\n"
         "\n"
@@ -344,7 +341,7 @@ void testDescriptions(vx_context ctx)
 void testParserErrors(vx_context ctx)
 {
     std::string sub = ceTempPath("err.gdf");
-    { FILE *fp = fopen(sub.c_str(), "w"); fprintf(fp, "data pe_sub = scalar:UINT32,1\n"); fclose(fp); }
+    if (!ceWriteFile(sub, "data pe_sub = scalar:UINT32,1\n")) CHECK(false, "write %s", sub.c_str());
     const char *ab = "data pe_a = image:U008,16,16\ndata pe_b = image:U008,16,16\n";
     std::vector<std::pair<const char *, std::string>> cases = {
         { "invalid for syntax",          "for i in 3\n" },

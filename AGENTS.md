@@ -76,9 +76,10 @@ Default install prefix: `${ROCM_PATH}` (defaults to `/opt/rocm`).
 
 ## Code Coverage
 
-The `code-coverage` skill (`.claude/skills/code-coverage/SKILL.md`) builds with `-DCODE_COVERAGE=ON`, runs the CTS, ctest and
+The `code-coverage` skill (`.agent/skills/code-coverage/SKILL.md`) builds with `-DCODE_COVERAGE=ON`, runs the CTS, ctest and
 `tests/openvx_api_tests/coverage_extended` on the CPU and GPU targets, and reports `libopenvx.so` + `libvxu.so` coverage
 with `llvm-cov` (reference: 90.15% lines, 96.33% functions on `develop` b6943fa, HIP, gfx1100).
+Skills live under `.agent/skills/`; tools that do not discover that directory should read the `SKILL.md` directly.
 
 ## OpenVX Conformance Tests
 

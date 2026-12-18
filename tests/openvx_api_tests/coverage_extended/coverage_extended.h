@@ -64,5 +64,7 @@ void section_unaligned();
 void section_internal_kernels();
 
 // helpers shared by sections
-std::string ceTempPath(const char *tag);
+std::string ceTempPath(const char *tag);                    // path in a private (0700) per-run temp directory
+int ceCreateFile(const std::string &path);                   // open for writing, owner-only (0600)
+bool ceWriteFile(const std::string &path, const char *text); // write text to an owner-only file
 std::string ceCaptureStdout(void (*fn)(void *), void *arg);

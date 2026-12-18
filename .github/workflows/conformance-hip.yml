@@ -56,6 +56,16 @@ concurrency:
 #   GitHub schedules each job on whichever scaleset runner in the group is
 #   available first, so CI is not blocked when one runner is offline or busy.
 #
+# Runner pinning (temporary): labxsj-linux-u2404-gfx1153-01 (host xsjkrck2e08) has a broken GPU driver
+#   and fails every job at "Validate ROCm", and runs-on cannot exclude a runner. Each GPU job is therefore
+#   pinned with `labels:` to one of the two healthy runners, split evenly between them:
+#     labxsj-linux-u2404-gfx1153-gpu-rocm-runner-02 (host xsjkrck2e09)
+#     labxsj-linux-u2404-gfx1153-gpu-rocm-runner-00 (host xsjkrck2e07)
+#   (labels from ROCm/actions-prolense config/gfx1153/linux/xsjlab/config.yaml). A pinned job waits
+#   for its runner instead of moving to another one, so if either runner is offline its half of the
+#   jobs queues. Delete the `labels:` lines (same in rocprof-gdf.yml) once runner -01 is fixed or
+#   removed from the group.
+#
 # The runners use controller-mode:docker, meaning each job runs inside an
 # ephemeral Docker container launched by the runner controller.  The
 # container: block below passes the AMD GPU devices required for ROCm/HIP
@@ -104,6 +114,7 @@ jobs:
     name: Build AMD OpenVX (HIP, Release)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-02]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -149,6 +160,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-00]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -199,6 +211,7 @@ jobs:
     name: Build AMD OpenVX (HIP, Debug + Coverage)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-02]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -344,6 +357,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-00]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -534,6 +548,7 @@ jobs:
     name: Baseline (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-02]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -584,6 +599,7 @@ jobs:
     name: Graph (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-02]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -633,6 +649,7 @@ jobs:
     name: Data objects (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-00]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -682,6 +699,7 @@ jobs:
     name: Image ops (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-02]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -731,6 +749,7 @@ jobs:
     name: Vision color (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-00]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -780,6 +799,7 @@ jobs:
     name: Vision filters (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-02]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -829,6 +849,7 @@ jobs:
     name: Vision arithmetic (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-00]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -878,6 +899,7 @@ jobs:
     name: Vision geometric (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-02]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -927,6 +949,7 @@ jobs:
     name: Vision features (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-00]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -976,6 +999,7 @@ jobs:
     name: Vision statistics (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-02]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1025,6 +1049,7 @@ jobs:
     name: Vision pyramid (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-00]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1074,6 +1099,7 @@ jobs:
     name: KHR EXT - Pipelining (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-02]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1117,6 +1143,7 @@ jobs:
     name: KHR EXT - Streaming (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-00]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1162,6 +1189,7 @@ jobs:
     name: API tests (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-02]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1242,6 +1270,7 @@ jobs:
     name: GDF tests (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-00]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1306,6 +1335,7 @@ jobs:
     name: Vision node tests (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-02]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1382,6 +1412,7 @@ jobs:
     name: Release OpenVX vs OpenCV benchmark (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-00]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -1636,6 +1667,7 @@ jobs:
     name: Code coverage summary (HIP)
     runs-on:
       group: linux-runner-group
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-00]   # see "Runner pinning" above
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri

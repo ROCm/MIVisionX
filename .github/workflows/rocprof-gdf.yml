@@ -107,7 +107,7 @@ jobs:
     if: needs.gate.outputs.run == 'true'
     runs-on:
       group: linux-runner-group
-      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-00]   # runner -01 has a broken driver; see "Runner pinning" in conformance-hip.yml
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-02]   # runner -01 has a broken driver; see "Runner pinning" in conformance-hip.yml
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri
@@ -197,7 +197,7 @@ jobs:
     name: Profile GDF tests (CPU)
     runs-on:
       group: linux-runner-group
-      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-00]   # runner -01 has a broken driver; see "Runner pinning" in conformance-hip.yml
+      labels: [labxsj-linux-u2404-gfx1153-gpu-rocm-runner-02]   # runner -01 has a broken driver; see "Runner pinning" in conformance-hip.yml
     container:
       image: rocm/dev-ubuntu-24.04:10.2.0-full
       options: --device /dev/kfd --device /dev/dri

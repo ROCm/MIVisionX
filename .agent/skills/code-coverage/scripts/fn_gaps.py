@@ -27,8 +27,11 @@ for f in d['functions']:
     if missed:
         rows.append((len(missed), f['filenames'][0].split('MIVisionX/')[-1], f['name'], missed, f['count']))
 names = [r[2].split(':', 1)[-1] for r in rows]
-dem = subprocess.run(['c++filt'], input='\n'.join(names), capture_output=True, text=True).stdout.split('\n')
-rows = [(n, fn, dem[i] or r, m, c) for i, (n, fn, r, m, c) in enumerate(rows)]
+try:
+    dem = subprocess.run(['c++filt'], input='\n'.join(names), capture_output=True, text=True).stdout.split('\n')
+except OSError:   # no c++filt: keep the mangled names
+    dem = []
+rows = [(n, fn, (dem[i] if i < len(dem) else '') or r, m, c) for i, (n, fn, r, m, c) in enumerate(rows)]
 if flt:
     rows = [r for r in rows if flt.search(r[1]) or flt.search(r[2])]
 rows.sort(key=lambda x: -x[0])
@@ -47,4 +50,9 @@ def ranges(ls):
 
 print(f"total missed (approx) {sum(r[0] for r in rows)} in {len(rows)} functions")
 for n, fn, name, m, c in rows[:top]:
-    print(f"{n:5d} {'CALLED' if c else 'never '} {fn.split('/')[-1]}  {re.sub(r'\(.*', '', name)[:70]}  {ranges(m) if full else ranges(m)[:150]}")
+    # no backslashes inside f-string expressions: that is a SyntaxError before Python 3.12
+    short = re.sub(r'\(.*', '', name)[:70]
+    base = fn.split('/')[-1]
+    called = 'CALLED' if c else 'never '
+    rng = ranges(m) if full else ranges(m)[:150]
+    print(f"{n:5d} {called} {base}  {short}  {rng}")

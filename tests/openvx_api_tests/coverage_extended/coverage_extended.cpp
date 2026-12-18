@@ -117,6 +117,17 @@ int main(int argc, char **argv)
     g_verbose = getenv("CE_VERBOSE") && atoi(getenv("CE_VERBOSE")) > 0;
     const char *target = getenv("AGO_DEFAULT_TARGET");
     printf("openvx_coverage_extended (AGO_DEFAULT_TARGET=%s)\n", target ? target : "<default>");
+    // a misspelled section name would otherwise run nothing and report success
+    for (int i = 1; i < argc; i++) {
+        bool known = false;
+        for (const Section &s : kSections) known = known || !strcmp(argv[i], s.name);
+        if (!known) {
+            fprintf(stderr, "ERROR: unknown section '%s'; sections:", argv[i]);
+            for (const Section &s : kSections) fprintf(stderr, " %s", s.name);
+            fprintf(stderr, "\n");
+            return 2;
+        }
+    }
     for (const Section &s : kSections) {
         bool run = (argc < 2);
         for (int i = 1; i < argc; i++) if (!strcmp(argv[i], s.name)) run = true;

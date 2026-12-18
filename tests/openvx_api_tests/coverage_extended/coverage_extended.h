@@ -32,6 +32,9 @@ THE SOFTWARE.
 #ifndef ENABLE_HIP
 #define ENABLE_HIP 0
 #endif
+#ifndef ENABLE_OPENCL
+#define ENABLE_OPENCL 0
+#endif
 // tests that need the library's HIP backend (GPU-assigned user kernels, HIP buffers) check CE_OPENVX_HIP
 #define CE_OPENVX_HIP ENABLE_HIP
 #if defined(CE_HAVE_HIP) && !ENABLE_HIP

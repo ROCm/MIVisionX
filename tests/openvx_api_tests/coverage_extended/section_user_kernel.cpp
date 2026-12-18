@@ -98,9 +98,10 @@ void checkMeta(vx_meta_format m, vx_reference ref, vx_enum type)
         break; }
     case VX_TYPE_THRESHOLD: {
         vx_enum t, t2 = 0;
+        vx_size bins = 0;
         vxQueryThreshold((vx_threshold)ref, VX_THRESHOLD_TYPE, &t, sizeof(t));
         META_EXPECT(vxQueryMetaFormatAttribute(m, VX_THRESHOLD_TYPE, &t2, sizeof(t2)) == VX_SUCCESS && t2 == t, "threshold type");
-        META_EXPECT(vxQueryMetaFormatAttribute(m, VX_DISTRIBUTION_BINS, &t2, sizeof(vx_size)) != VX_SUCCESS, "dist attr on threshold meta");
+        META_EXPECT(vxQueryMetaFormatAttribute(m, VX_DISTRIBUTION_BINS, &bins, sizeof(bins)) != VX_SUCCESS, "dist attr on threshold meta");
         break; }
     case VX_TYPE_DISTRIBUTION: {
         vx_size b, b2 = 0; vx_int32 o, o2 = -1; vx_uint32 r, r2 = 0;

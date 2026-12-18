@@ -74,6 +74,7 @@ size_t patchRowBytes(const vx_imagepatch_addressing_t &a) { return (patchRowBits
 struct Env {
     vx_context ctx = nullptr;
     vx_graph g = nullptr;
+    const char *name = "";                           // case name (for messages)
     int variant = 0;
     int count = 0;                                   // objects created so far (varies the offsets)
     std::vector<std::vector<vx_uint8>> mem;          // host memory of the handle images
@@ -167,7 +168,8 @@ void appendU32(std::string &s, vx_uint32 v) { s.append((const char *)&v, sizeof(
 std::string serialize(Env &e)
 {
     std::string s;
-    for (auto &o : e.outs) {
+    for (size_t out_index = 0; out_index < e.outs.size(); out_index++) {
+        auto &o = e.outs[out_index];
         vx_enum type = 0;
         vxQueryReference(o.first, VX_REFERENCE_TYPE, &type, sizeof(type));
         if (o.second == kNoCompare) continue;
@@ -177,6 +179,13 @@ std::string serialize(Env &e)
             vxQueryImage(img, VX_IMAGE_WIDTH, &w, sizeof(w));
             vxQueryImage(img, VX_IMAGE_HEIGHT, &h, sizeof(h));
             vxQueryImage(img, VX_IMAGE_PLANES, &planes, sizeof(planes));
+            if (w <= 2 * m || h <= 2 * m) {
+                // the margin (undefined border pixels) leaves nothing to compare at this size: say so rather than
+                // comparing identical "map failed" markers
+                if (e.variant == 0)
+                    printf("  not compared: %s output %zu at %ux%u (margin %u leaves no pixels)\n", e.name, out_index, w, h, m);
+                continue;
+            }
             for (vx_uint32 p = 0; p < planes; p++) {
                 vx_rectangle_t r = { m, m, w - m, h - m };
                 vx_map_id id; vx_imagepatch_addressing_t a; void *ptr = nullptr;
@@ -534,7 +543,7 @@ void runChild(const Case &c, int fd, int start)
 {
     vx_context ctx = ceCreateContext();
     for (int v = start; v < kVariants; v++) {
-        Env e; e.ctx = ctx; e.variant = v;
+        Env e; e.ctx = ctx; e.variant = v; e.name = c.name.c_str();
         e.g = vxCreateGraph(ctx);
         c.build(e);
         vx_int32 vs = vxVerifyGraph(e.g), ps = -999;

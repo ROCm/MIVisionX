@@ -62,7 +62,8 @@ struct KernelResult {
 struct Shared {
     int nk;
     int known_skipped;
-    int cur_kernel, cur_attempt;
+    int cur_kernel, cur_attempt;   // the attempt being evaluated; cur_kernel is -1 outside evaluate()
+    int last_kernel;               // kernel of the most recent attempt (for reporting crashes outside an attempt)
     char cur_desc[512];
     KernelResult k[kMaxKernels];
 };
@@ -524,23 +525,34 @@ struct KnownBug { const char *kernel, *config, *what; bool (*match)(const std::s
 // weighted_average: the CPU kernel crashes when the two inputs differ in size (the validator does not check)
 // and when both inputs are the same image (the second vxMapImagePatch of the same image fails and the kernel
 // ignores the failure). desc: "<kernel> | tag tag ...", image tags are "img:<fmt>:<variant>".
-bool weightedAverageBadInputs(const std::string &d)
+// the two inputs are parameters in0 and in1; describe() gives "<kernel> | <tag of param 0> <tag of param 1> ..."
+bool weightedAverageBadInputsAt(const std::string &d, size_t in0, size_t in1)
 {
-    std::vector<std::string> imgs;
-    for (size_t p = d.find(" img:"); p != std::string::npos; p = d.find(" img:", p + 1)) {
-        size_t e = d.find(' ', p + 1);
-        imgs.push_back(d.substr(p + 1, e == std::string::npos ? std::string::npos : e - p - 1));
+    std::vector<std::string> tags;
+    size_t bar = d.find(" |");
+    for (size_t p = (bar == std::string::npos) ? d.size() : bar + 2; p < d.size(); ) {
+        while (p < d.size() && d[p] == ' ') p++;
+        size_t e = d.find(' ', p);
+        if (e == std::string::npos) e = d.size();
+        if (e > p) tags.push_back(d.substr(p, e - p));
+        p = e;
     }
-    if (imgs.size() < 2) return false;
-    if (imgs[0] == imgs[1]) return true;                       // same object twice
+    if (tags.size() <= std::max(in0, in1)) return false;
+    const std::string &a = tags[in0], &b = tags[in1];
+    if (a.rfind("img:", 0) != 0 || b.rfind("img:", 0) != 0) return false;   // virtual / null: nothing to compare
+    if (a == b) return true;                                   // same object twice
     auto size = [](std::string t) {                            // "img:U008:64x48a" -> "64x48"
         t = t.substr(t.rfind(':') + 1);
         if (t == "64x48a" || t == "64x48b") return std::string("64x48");
         if (t == "roi" || t == "roib") return std::string("roi");
         return t;
     };
-    return size(imgs[0]) != size(imgs[1]);
+    return size(a) != size(b);
 }
+// org.khronos.openvx.weighted_average: (in1, alpha, in2, out), ATYPE_ISII -> parameters 0 and 2 are the inputs
+bool weightedAverageBadInputs(const std::string &d) { return weightedAverageBadInputsAt(d, 0, 2); }
+// com.amd.openvx.WeightedAverage_U8_U8_U8: (out, in1, alpha, in2), ATYPE_IISI -> parameters 1 and 3 are the inputs
+bool weightedAverageInternalBadInputs(const std::string &d) { return weightedAverageBadInputsAt(d, 1, 3); }
 // canny stack: the kernels push one entry per edge pixel without checking the stack capacity, so a stack
 // smaller than the image overflows. desc tags: "ago:cs_s" (16 entries), "ago:cs_a"/"ago:cs_b" (4096),
 // "ago:cs_l" (16384); image tags end in the size variant.
@@ -577,7 +589,7 @@ const KnownBug kKnownBugs[] = {
     { "ChannelCopy_U1_U8", ":roi", "crash on an ROI input with a U1 output (HafCpu_ChannelCopy_U1_U8)" },
     { "Lut_S16_S16", "lut:U8", "validator accepts a 256-entry U8 LUT; the S16 kernel reads 65536 entries" },
     { "weighted_average", "img:U008", "CPU crash when the inputs differ in size (not validated) or are the same image (second map fails, failure ignored); both reachable through vxWeightedAverageNode; ROCm/MIVisionX#1944", weightedAverageBadInputs },
-    { "WeightedAverage_U8_U8_U8", "img:U008", "same as weighted_average", weightedAverageBadInputs },
+    { "WeightedAverage_U8_U8_U8", "img:U008", "same as weighted_average", weightedAverageInternalBadInputs },
     { "CannyEdgeTrace_U8_U8XY", ":roi", "crash with an ROI image and a canny stack produced for another image (internal kernel only; vxCannyEdgeDetectorNode on an ROI works)" },
     { "Not_U1_U8", ":roi", "crash on an ROI input with a U1 output (HafCpu_Not_U1_U8)" },
     { "SuppThreshold_U8XY", "ago:cs_", "heap overflow: the canny stack capacity is not checked (HafCpu_CannySobelSuppThreshold_U8XY_* and HafCpu_CannySuppThreshold_U8XY_*, ago_haf_cpu_canny.cpp:559); skipped when the stack is smaller than the image", cannyStackTooSmall },
@@ -615,12 +627,14 @@ void fuzzKernel(vx_context ctx, const Pool &P, int kidx, int budget)
     auto run = [&](const std::vector<int> &rank, vx_uint32 flags, bool process) -> EvalResult {
         int a = attempt++;
         if (g_skip.count({ kidx, a })) return EVAL_NODE_FAILED;
-        g_sh->cur_kernel = kidx; g_sh->cur_attempt = a;
         std::string d = describe(kname, P, cand, rank) + (flags == kFlagsNoDivide ? " [no-divide]" : "");
         if (process && knownBug(kname, d)) { g_sh->known_skipped++; return EVAL_NODE_FAILED; }
         snprintf(g_sh->cur_desc, sizeof(g_sh->cur_desc), "%s", d.c_str());
         if (g_trace) { printf("TRACE #%d.%d %s\n", kidx, a, d.c_str()); fflush(stdout); }
+        // a crash is attributed to this attempt only while it is being evaluated
+        g_sh->cur_attempt = a; g_sh->last_kernel = kidx; g_sh->cur_kernel = kidx;
         EvalResult r = evaluate(ctx, kernel, P, sig, cand, rank, flags, process);
+        g_sh->cur_kernel = -1;
         R.tried++;
         if (r == EVAL_PROCESSED || r == EVAL_PROCESS_FAILED) R.verified++;
         if (r == EVAL_PROCESSED && process) R.processed++;
@@ -685,7 +699,16 @@ void fuzzKernel(vx_context ctx, const Pool &P, int kidx, int budget)
     vxReleaseKernel(&kernel);
 }
 
-void sigalrmHandler(int) { exit(7); }   // exit() rather than _exit() so the coverage profile is written
+// exit() rather than _exit() so the coverage profile is written; exit() can deadlock if the alarm interrupted the
+// child while it held a malloc or HIP runtime lock, so a second alarm (or signal) leaves with _exit()
+volatile sig_atomic_t g_timing_out = 0;
+void sigalrmHandler(int)
+{
+    if (g_timing_out) _exit(7);
+    g_timing_out = 1;
+    alarm(15);
+    exit(7);
+}
 
 // child: fuzz kernels [begin, end)
 void childFuzz(int begin, int end, int budget)
@@ -743,7 +766,7 @@ void section_kernel_fuzz()
     last = std::min(last, g_sh->nk);
     while (pos < last && crashes < 256) {
         int end = std::min(pos + chunk, last);
-        g_sh->cur_kernel = -1;
+        g_sh->cur_kernel = -1; g_sh->last_kernel = -1;
         fflush(stdout);
         pid = fork();
         if (pid == 0) childFuzz(pos, end, budget);
@@ -752,8 +775,11 @@ void section_kernel_fuzz()
         crashes++;
         int k = g_sh->cur_kernel, a = g_sh->cur_attempt;
         const char *why = WIFSIGNALED(st) ? strsignal(WTERMSIG(st)) : (WIFEXITED(st) && WEXITSTATUS(st) == 7) ? "timeout" : "abnormal exit";
-        CHECK(false, "library %s in kernel #%d attempt %d: %s", why, k, a, k >= 0 ? g_sh->cur_desc : "<before first kernel>");
-        if (k < 0) break;                       // failure outside a kernel: give up on this chunk
+        if (k >= 0) CHECK(false, "library %s in kernel #%d attempt %d: %s", why, k, a, g_sh->cur_desc);
+        else if (g_sh->last_kernel < 0) CHECK(false, "library %s in kernels #%d-#%d before the first attempt", why, pos, end - 1);
+        else CHECK(false, "library %s in kernels #%d-#%d outside an attempt (last attempt: kernel #%d attempt %d)",
+                   why, pos, end - 1, g_sh->last_kernel, a);
+        if (k < 0) { pos = end; continue; }     // failure outside an attempt: give up on this chunk only
         g_sh->k[k].crashed++;
         g_skip.insert({ k, a });                // rerun the chunk without that configuration
         // results of the crashed child for this chunk are recounted by the rerun

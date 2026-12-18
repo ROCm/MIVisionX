@@ -203,8 +203,10 @@ void testControlConstructs(vx_context ctx)
     // the export is of the optimized graph: built-in nodes are lowered to AMD kernels and the
     // macro's back-to-back "not" pair cancels out, so cc_f2 feeds the median node directly
     CHECK(text.find("node com.amd.openvx.Box_U8_U8_3x3 cc_f0 cc_in") != std::string::npos, "export has the lowered box node");
-    CHECK(text.find("node com.amd.openvx.Median_U8_U8_3x3 cc_out cc_f2 attr:AFFINITY:GPU") != std::string::npos,
-          "export has the median node writing cc_out (not-not pair removed) on the GPU");
+    // the node asks for the GPU; a library without a GPU backend places it on the CPU
+    std::string median = std::string("node com.amd.openvx.Median_U8_U8_3x3 cc_out cc_f2 attr:AFFINITY:") +
+                         ((ENABLE_HIP || ENABLE_OPENCL) ? "GPU" : "CPU");
+    CHECK(text.find(median) != std::string::npos, "export has \"%s\" (not-not pair removed)", median.c_str());
     CHECK(text.find("attr:BORDER_MODE:CONSTANT,0x0000007f") != std::string::npos, "export keeps the constant border value");
     CHECK(text.find("data cc_expr = scalar:INT32,22") != std::string::npos, "export has the evaluated expression");
     CHECK(text.find("type cc_struct userstruct:24") != std::string::npos, "export has the user struct");

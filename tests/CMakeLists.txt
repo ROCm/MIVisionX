@@ -355,6 +355,22 @@ add_test(
 )
 set_property(TEST openvx_pipelining_api PROPERTY ENVIRONMENT "AGO_DEFAULT_TARGET=CPU")
 
+# 11_m - coverage_extended - targeted tests for paths the CTS and the tests above do not reach
+# (GDF import, user kernel meta formats/attributes, object API corners, CPU<->GPU data sync).
+# The kernel_fuzz section is long running and is not part of the default ctest run.
+add_test(
+  NAME
+    openvx_coverage_extended
+  COMMAND
+    "${CMAKE_CTEST_COMMAND}"
+            --build-and-test "${CMAKE_CURRENT_SOURCE_DIR}/openvx_api_tests/coverage_extended"
+                              "${CMAKE_CURRENT_BINARY_DIR}/coverage_extended"
+            --build-generator "${CMAKE_GENERATOR}"
+            --test-command "openvx_coverage_extended" unaligned gdf_import user_kernel api_objects gpu_sync verify_errors internal_kernels
+)
+set_property(TEST openvx_coverage_extended PROPERTY ENVIRONMENT "AGO_DEFAULT_TARGET=CPU")
+set_property(TEST openvx_coverage_extended PROPERTY FIXTURES_SETUP coverage_extended_fixture)
+
 # 12 - canny - vision graph force to CPU
 add_test(NAME openvx_canny_CPU 
               COMMAND openvx_canny 
@@ -498,6 +514,14 @@ if(("${MIVISIONX_BACKEND}" STREQUAL "HIP") OR ("${MIVISIONX_BACKEND}" STREQUAL "
   )
   set_property(TEST openvx_color_convert_GPU PROPERTY ENVIRONMENT "AGO_DEFAULT_TARGET=GPU")
   set_property(TEST openvx_color_convert_GPU PROPERTY FIXTURES_REQUIRED color_convert_fixture)
+
+  # coverage_extended - force to GPU (reuses the binary built by openvx_coverage_extended)
+  add_test(NAME openvx_coverage_extended_GPU
+              COMMAND openvx_coverage_extended unaligned gdf_import user_kernel api_objects gpu_sync verify_errors internal_kernels
+              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/coverage_extended
+  )
+  set_property(TEST openvx_coverage_extended_GPU PROPERTY ENVIRONMENT "AGO_DEFAULT_TARGET=GPU")
+  set_property(TEST openvx_coverage_extended_GPU PROPERTY FIXTURES_REQUIRED coverage_extended_fixture)
 
   # OpenVX Tests
   if(Python3_FOUND)

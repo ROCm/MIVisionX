@@ -15,7 +15,14 @@ else echo "NOTE: no ReqTags suite (public GitHub CTS) - totals will be lower tha
 echo "== CPU target (full run)"
 AGO_DEFAULT_TARGET=CPU LLVM_PROFILE_FILE="$PROFRAW/CPU/full_%p.profraw" \
   ./bin/vx_test_conformance --show_test_duration=1 > "$LOGS/full_CPU.log" 2>&1
-echo "CPU rc=$?"; grep -E "^To be conformant|^#REPORT" "$LOGS/full_CPU.log"
+cpu_rc=$?
+echo "CPU rc=$cpu_rc"; grep -E "^To be conformant|^#REPORT" "$LOGS/full_CPU.log"
+# #REPORT fields (after FILTERED/ALL): total disabled run run passed failed; a missing report means the run died
+cpu_rep="$(grep '^#REPORT' "$LOGS/full_CPU.log" | tail -1 | sed 's/(version.*//')"
+cpu_bad=0
+if [ "$cpu_rc" -ne 0 ] || [ -z "$cpu_rep" ] || [ "$(awk '{print $NF}' <<< "$cpu_rep")" != "0" ]; then
+  echo "CPU not clean: rc=$cpu_rc, report: ${cpu_rep:-missing}"; cpu_bad=1
+fi
 
 echo "== GPU target (HIP device $HIP_DEV), one process per suite"
 : > "$LOGS/gpu_suites/summary.txt"
@@ -26,7 +33,11 @@ for s in $(cat "$LOGS/suites.txt"); do
   echo "$s rc=$? secs=$(( $(date +%s) - start )) $(grep '^#REPORT' "$LOGS/gpu_suites/${s}.log" | tail -1)" >> "$LOGS/gpu_suites/summary.txt"
 done
 
-# #REPORT fields (after FILTERED/ALL): total disabled run run passed failed
-sed 's/(version.*//' "$LOGS/gpu_suites/summary.txt" | awk '/#REPORT/ {f+=$NF; p+=$(NF-1); r+=$(NF-2); n++;
-  if ($2!="rc=0" || $NF!=0) bad=bad" "$1"(fail="$NF")"} END {print n" suites: "r" run, "p" passed, "f" failed"; print "not clean:"(bad==""?" none":bad)}'
+# A suite without a #REPORT line (crashed, or killed by the timeout) counts as not clean.
+sed 's/(version.*//' "$LOGS/gpu_suites/summary.txt" | awk '{n++}
+  /#REPORT/ {f+=$NF; p+=$(NF-1); r+=$(NF-2); if ($2!="rc=0" || $NF!=0) bad=bad" "$1"("$2", fail="$NF")"; next}
+  {bad=bad" "$1"("$2", no report)"}
+  END {print n" suites: "r" run, "p" passed, "f" failed"; print "not clean:"(bad==""?" none":bad); exit(bad!="")}'
+gpu_bad=$?
 echo "suites with GPU fence timeouts: $(grep -l 'fence timeout' "$LOGS"/gpu_suites/*.log 2>/dev/null | wc -l)"
+if [ "$cpu_bad" -ne 0 ] || [ "$gpu_bad" -ne 0 ]; then echo "02_run_cts: FAILED (see above); the profiles were still written"; exit 1; fi

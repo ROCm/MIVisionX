@@ -3,6 +3,9 @@
 
 usage: unreachable.py coverage.json SRC_ROOT [--uncovered-functions]
 
+coverage.json and coverage.lcov are the llvm-cov exports written by 04_report.sh; coverage.lcov is read from the
+same directory and gives the merged per-line counts, so only lines that no record covered are ever excluded.
+
 UNREACHABLE lists functions that no input can reach in a HIP-backend build of libopenvx/libvxu.
 In addition, a static function defined in a header gets its own copy (and its own coverage record)
 in every translation unit that includes the header; a copy in a TU whose source never mentions the
@@ -96,6 +99,24 @@ def source_dead_ranges(path, lines):
     return out
 
 
+def uncovered_lines(lcov_path):
+    """{(file, line)} of executable lines with count 0 after merging every function record (template instances,
+    per-TU copies of static header functions), read from llvm-cov's lcov export (DA:<line>,<count> per source file).
+    Also returns the (executable, covered) totals, which must equal llvm-cov's line totals."""
+    out, n_exec, n_cov, name = set(), 0, 0, None
+    for t in open(lcov_path, errors='replace'):
+        if t.startswith('SF:'):
+            name = t[3:].rstrip('\n')
+        elif t.startswith('DA:'):
+            line, count = t[3:].split(',')[:2]
+            n_exec += 1
+            if int(count) > 0:
+                n_cov += 1
+            else:
+                out.add((name, int(line)))
+    return out, n_exec, n_cov
+
+
 def demangle(names):
     try:
         out = subprocess.run(['c++filt'], input='\n'.join(names), capture_output=True, text=True).stdout.split('\n')
@@ -118,6 +139,19 @@ def main():
     tot = d['totals']
     lines_cov, lines_cnt = tot['lines']['covered'], tot['lines']['count']
     fn_cov, fn_cnt = tot['functions']['covered'], tot['functions']['count']
+    # Only lines that are uncovered after merging all records may leave the denominator: a line missed by one copy of a
+    # header function (or by one region) can be covered by another, and excluding it would inflate the percentage.
+    lcov = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), 'coverage.lcov')
+    if not os.path.isfile(lcov):
+        print(f"ERROR: {lcov} not found (04_report.sh writes it next to coverage.json)")
+        return 2
+    uncovered_set, n_exec, n_cov = uncovered_lines(lcov)
+    # llvm-cov's summary totals and its per-line (lcov) view differ by a few dozen lines (macro expansions, header
+    # lines); a large difference means the two files do not come from the same profile
+    if abs(n_exec - lines_cnt) > 0.01 * lines_cnt or abs(n_cov - lines_cov) > 0.01 * lines_cnt:
+        print(f"ERROR: {lcov} has {n_cov}/{n_exec} lines covered but coverage.json {lines_cov}/{lines_cnt}; "
+              "export both from the same profile")
+        return 2
 
     tu_paths = {}
     for root, _, files in os.walk(src_root):
@@ -182,6 +216,7 @@ def main():
             if r[7] == 0 and r[5] == 0 and r[4] == 0:
                 for l in range(r[0], r[2] + 1):
                     missed.add((file0, l))
+        missed &= uncovered_set
         reason = None
         for pat, why in UNREACHABLE:
             if re.search(pat, name) or re.search(pat, plain):
@@ -258,13 +293,8 @@ def main():
                         for l in range(i + 1, b + 1):
                             avx_dead.add((file0, l))
                         break
-    # only missed lines count (covered lines in that range would mean the analysis is wrong)
-    all_missed = set()
-    for f in funcs:
-        for r in f['regions']:
-            if r[7] == 0 and r[5] == 0 and r[4] == 0:
-                for l in range(r[0], r[2] + 1):
-                    all_missed.add((f['filenames'][0], l))
+    # only lines that are uncovered after merging count (covered lines in a range would mean the analysis is wrong)
+    all_missed = uncovered_set
     avx_missed = (avx_dead & all_missed) - excl_line_keys
     if avx_missed:
         per_reason['legacy SSE code after an unconditional return in the "#if USE_AVX" block (USE_AVX=1)'] = [avx_missed, 0]
@@ -290,6 +320,7 @@ def main():
     fn_cov = fn_cnt - len(uncovered)
     print(f"raw       lines {lines_cov}/{lines_cnt} = {100.0 * lines_cov / lines_cnt:.2f}%   functions {fn_cov}/{fn_cnt} = {100.0 * fn_cov / fn_cnt:.2f}%"
           f"   (llvm-cov report: {tot['functions']['covered']}/{tot['functions']['count']})")
+    print(f"per-line   lines {n_cov}/{n_exec} in coverage.lcov (the exclusions below are lines uncovered there)")
     al, af = lines_cnt - excl_lines, fn_cnt - excl_fns
     print(f"reachable lines {lines_cov}/{al} = {100.0 * lines_cov / al:.2f}%   functions {fn_cov}/{af} = {100.0 * fn_cov / af:.2f}%"
           f"   (excluded {excl_lines} lines, {excl_fns} functions)")

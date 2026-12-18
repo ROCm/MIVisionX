@@ -62,6 +62,14 @@ std::vector<PlaneDesc> planesOf(vx_df_image f, vx_uint32 w, vx_uint32 h)
     }
 }
 
+// bytes of one mapped row; packed formats (U1) have stride_x == 0 and give their pixel distance in stride_x_bits
+size_t patchRowBits(const vx_imagepatch_addressing_t &a)
+{
+    size_t n = a.dim_x / a.step_x;
+    return a.stride_x ? n * (size_t)a.stride_x * 8 : n * a.stride_x_bits;
+}
+size_t patchRowBytes(const vx_imagepatch_addressing_t &a) { return (patchRowBits(a) + 7) / 8; }
+
 // the graph of one case and the objects it owns
 struct Env {
     vx_context ctx = nullptr;
@@ -118,7 +126,7 @@ struct Env {
             if (vxMapImagePatch(img, &r, p, &id, &a, &ptr, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST, VX_NOGAP_X) != VX_SUCCESS) continue;
             for (vx_uint32 y = 0; y < a.dim_y / a.step_y; y++) {
                 vx_uint8 *row = (vx_uint8 *)ptr + (size_t)y * a.stride_y;
-                vx_uint32 n = (a.dim_x / a.step_x) * a.stride_x;
+                size_t n = patchRowBytes(a);
                 for (vx_uint32 x = 0; x < n; x++)
                     row[x] = constant >= 0 ? (vx_uint8)constant
                                            : (vx_uint8)((x * 7 + y * 13 + seed * 29 + p * 51 + ((x * y) >> 3) + ((x * x) >> 4)) & 0xFF);
@@ -173,8 +181,14 @@ std::string serialize(Env &e)
                 vx_rectangle_t r = { m, m, w - m, h - m };
                 vx_map_id id; vx_imagepatch_addressing_t a; void *ptr = nullptr;
                 if (vxMapImagePatch(img, &r, p, &id, &a, &ptr, VX_READ_ONLY, VX_MEMORY_TYPE_HOST, VX_NOGAP_X) != VX_SUCCESS) { appendU32(s, 0xDEAD); continue; }
-                for (vx_uint32 y = 0; y < a.dim_y / a.step_y; y++)
-                    s.append((const char *)ptr + (size_t)y * a.stride_y, (size_t)(a.dim_x / a.step_x) * a.stride_x);
+                // U1 outputs are compared from x = 0 (margin 0): pixel x is bit x % 8 of byte x / 8, and bits past the
+                // last pixel of a row are padding that the kernels may leave unspecified, so they are masked
+                size_t bytes = patchRowBytes(a), tail = patchRowBits(a) % 8;
+                for (vx_uint32 y = 0; y < a.dim_y / a.step_y; y++) {
+                    const char *row = (const char *)ptr + (size_t)y * a.stride_y;
+                    s.append(row, bytes - (tail ? 1 : 0));
+                    if (tail) s.push_back((char)(row[bytes - 1] & ((1 << tail) - 1)));
+                }
                 vxUnmapImagePatch(img, id);
             }
         }
@@ -560,13 +574,17 @@ void onCrash(int sig)
     exit(128 + sig);
 }
 
+// status of a worker that died after it had sent every result (while releasing objects or writing its profile)
+struct Teardown { int status = 0; int variant = 0; };
+
 // run the variants of a case; a child that dies is restarted after the variant it died in
-void runCase(const Case &c, Res res[kVariants])
+Teardown runCase(const Case &c, Res res[kVariants])
 {
+    Teardown td;
     int start = 0;
     while (start < kVariants) {
         int fds[2];
-        if (pipe(fds) != 0) return;
+        if (pipe(fds) != 0) { td.status = -1; return td; }
         fflush(stdout);
         pid_t pid = fork();
         if (pid == 0) {
@@ -594,10 +612,17 @@ void runCase(const Case &c, Res res[kVariants])
         int st = 0;
         waitpid(pid, &st, 0);
         bool died = WIFSIGNALED(st) || (WIFEXITED(st) && WEXITSTATUS(st) != 0);
+        int code = WIFSIGNALED(st) ? WTERMSIG(st) : WEXITSTATUS(st) > 128 ? WEXITSTATUS(st) - 128 : 1000 + WEXITSTATUS(st);
+        if (died && v >= kVariants) {   // every result arrived, then the worker died: still a failure of that worker
+            td.status = code;
+            // the last worker ran through the last variant, unless only the aligned one ran (unsupported case)
+            td.variant = (res[0].got && res[0].vs != VX_SUCCESS) ? 0 : kVariants - 1;
+        }
         if (!died || v >= kVariants) break;
-        res[v].signal = WIFSIGNALED(st) ? WTERMSIG(st) : WEXITSTATUS(st) > 128 ? WEXITSTATUS(st) - 128 : 1000 + WEXITSTATUS(st);
+        res[v].signal = code;
         start = v + 1;
     }
+    return td;
 }
 
 // Cases whose unaligned variants currently crash or differ (product defects, reported upstream):
@@ -637,7 +662,7 @@ void section_unaligned()
         for (const Case &c : cases) {
             if (only && *only && c.name.find(only) == std::string::npos) continue;
             Res res[kVariants];
-            runCase(c, res);
+            Teardown td = runCase(c, res);
             bool isKnown = knownUnaligned(c.name);
             // a failure of an unaligned variant: a check failure, or a KNOWN line for the listed cases
             auto report = [&](int v, bool ok, const char *what, long a, long b) {
@@ -651,6 +676,8 @@ void section_unaligned()
             };
             for (int v = 0; v < kVariants; v++)
                 report(v, !res[v].signal, "crashed (signal, 0)", res[v].signal, 0);
+            // counted only when it happens, so the check totals do not change
+            if (td.status) report(td.variant, false, "worker died after sending its results (signal or 1000+exit code, 0)", td.status, 0);
             if (res[0].got && res[0].vs != VX_SUCCESS) {
                 unsupported++;
                 if (g_verbose) printf("  %-50s %ux%u unsupported (verify %d)\n", c.name.c_str(), W, H, res[0].vs);

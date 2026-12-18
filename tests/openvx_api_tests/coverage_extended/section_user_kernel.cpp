@@ -564,8 +564,10 @@ vx_status VX_CALLBACK validateUserBuffer(vx_node, const vx_reference params[], v
 
 void testGpuUserKernel(vx_context ctx)
 {
-    for (int variant = 0; variant < 3; variant++) {
-        // 0: GPU buffer access + CPU/GPU target, 1: + output in a user GPU buffer, 2: CPU-only target
+    // 0: GPU buffer access + CPU/GPU target, 1: + output in a user GPU buffer, 2: CPU-only target.
+    // Variants 0 and 1 assign the node to the GPU and hand HIP buffers around: HIP-backend libraries only (a CPU-only
+    // library never runs GPU-assigned nodes, and OpenCL would need a real OpenCL kernel from the codegen callback).
+    for (int variant = CE_OPENVX_HIP ? 0 : 2; variant < 3; variant++) {
         vx_enum id = 0;
         CHECK_OK(vxAllocateUserKernelId(ctx, &id));
         char name[64]; snprintf(name, sizeof(name), "ce.gpu_copy.%d", variant);

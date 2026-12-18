@@ -25,25 +25,32 @@ mk() { n=$1; shift
       echo "   ERROR: no .profraw files in $d (did the step that writes them run?) - skipping report '$n'"; return 1
     fi
   done
-  "$LLVM_BIN/llvm-profdata" merge -sparse --failure-mode=all -f "$O/list.txt" -o "$O/cov.profdata" 2> "$O/merge.err"
+  "$LLVM_BIN/llvm-profdata" merge -sparse --failure-mode=all -f "$O/list.txt" -o "$O/cov.profdata" 2> "$O/merge.err" \
+    || { echo "   ERROR: llvm-profdata merge failed ($O/merge.err)"; return 1; }
   # libopenvx.so is the primary object; libvxu.so is added with -object. Test sources are excluded.
-  OBJ=("$L/libopenvx.so" -object "$L/libvxu.so")
-  "$LLVM_BIN/llvm-cov" report "${OBJ[@]}" -instr-profile="$O/cov.profdata" -ignore-filename-regex="$IGN" > "$O/report.txt" 2> "$O/err.txt"
-  "$LLVM_BIN/llvm-cov" export "${OBJ[@]}" -instr-profile="$O/cov.profdata" -ignore-filename-regex="$IGN" -format=text > "$O/coverage.json" 2>/dev/null
-  "$LLVM_BIN/llvm-cov" export "${OBJ[@]}" -instr-profile="$O/cov.profdata" -ignore-filename-regex="$IGN" -format=lcov > "$O/coverage.lcov" 2>/dev/null
-  # HTML without needing lcov/genhtml (often not installable without sudo)
-  "$LLVM_BIN/llvm-cov" show "${OBJ[@]}" -instr-profile="$O/cov.profdata" -ignore-filename-regex="$IGN" -format=html -output-dir="$O/html" > /dev/null 2>&1
+  local args=("$L/libopenvx.so" -object "$L/libvxu.so" -instr-profile="$O/cov.profdata" -ignore-filename-regex="$IGN")
+  # HTML via llvm-cov show: no lcov/genhtml needed (often not installable without sudo)
+  "$LLVM_BIN/llvm-cov" report "${args[@]}" > "$O/report.txt" 2> "$O/err.txt" \
+    && "$LLVM_BIN/llvm-cov" export "${args[@]}" -format=text > "$O/coverage.json" 2>> "$O/err.txt" \
+    && "$LLVM_BIN/llvm-cov" export "${args[@]}" -format=lcov > "$O/coverage.lcov" 2>> "$O/err.txt" \
+    && "$LLVM_BIN/llvm-cov" show "${args[@]}" -format=html -output-dir="$O/html" > /dev/null 2>> "$O/err.txt" \
+    || { echo "   ERROR: llvm-cov failed ($O/err.txt)"; return 1; }
   python3 - "$O" <<'EOF'
 import json,sys
 t=json.load(open(sys.argv[1]+'/coverage.json'))['data'][0]['totals']
 print("   "+"  ".join(f"{k}: {t[k]['covered']}/{t[k]['count']} = {t[k]['percent']:.2f}%" for k in ('lines','functions','regions','branches')))
 EOF
 }
-mk cts_only       "$PROFRAW/CPU" "$PROFRAW/GPU"
-mk ctest_only     "$PROFRAW/CTEST_CPU" "$PROFRAW/CTEST_GPU"
-mk cts_plus_ctest "$PROFRAW/CPU" "$PROFRAW/GPU" "$PROFRAW/CTEST_CPU" "$PROFRAW/CTEST_GPU"
+failed=""
+mk cts_only       "$PROFRAW/CPU" "$PROFRAW/GPU"                                             || failed="$failed cts_only"
+mk ctest_only     "$PROFRAW/CTEST_CPU" "$PROFRAW/CTEST_GPU"                                 || failed="$failed ctest_only"
+mk cts_plus_ctest "$PROFRAW/CPU" "$PROFRAW/GPU" "$PROFRAW/CTEST_CPU" "$PROFRAW/CTEST_GPU"   || failed="$failed cts_plus_ctest"
 # step 3b (coverage_extended including the kernel fuzzer) on top: the headline number once 3b has run
 if ls "$PROFRAW"/CE_CPU/*.profraw > /dev/null 2>&1; then
-  mk all "$PROFRAW/CPU" "$PROFRAW/GPU" "$PROFRAW/CTEST_CPU" "$PROFRAW/CTEST_GPU" "$PROFRAW/CE_CPU" "$PROFRAW/CE_GPU"
+  mk all "$PROFRAW/CPU" "$PROFRAW/GPU" "$PROFRAW/CTEST_CPU" "$PROFRAW/CTEST_GPU" "$PROFRAW/CE_CPU" "$PROFRAW/CE_GPU" \
+    || failed="$failed all"
+else
+  echo "[all] skipped: no step 3b profiles in $PROFRAW/CE_CPU"
 fi
+if [ -n "$failed" ]; then echo "04_report: FAILED reports:$failed - do not use their numbers"; exit 1; fi
 echo "Reports: $COV/{cts_only,ctest_only,cts_plus_ctest,all}/{report.txt,coverage.json,coverage.lcov,html/index.html}"

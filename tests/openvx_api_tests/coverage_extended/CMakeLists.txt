@@ -44,10 +44,21 @@ file(GLOB COVERAGE_EXTENDED_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
 add_executable(openvx_coverage_extended ${COVERAGE_EXTENDED_SOURCES})
 target_link_libraries(${PROJECT_NAME} openvx vxu)
 
-# HIP device-memory tests (images/tensors from HIP handles) are compiled when the HIP runtime is available
+# HIP device-memory tests (images/tensors from HIP handles) are compiled when the installed OpenVX library was built
+# with the HIP backend (ENABLE_HIP in its openvx_backend.h) and the HIP runtime is available; an SDK installed next to
+# a CPU-only or OpenCL MIVisionX does not enable them
+set(CE_OPENVX_HIP OFF)
+if(EXISTS "${ROCM_PATH}/include/mivisionx/openvx_backend.h")
+    file(STRINGS "${ROCM_PATH}/include/mivisionx/openvx_backend.h" CE_BACKEND_HIP_LINE REGEX "^#define[ \t]+ENABLE_HIP[ \t]+1")
+    if(CE_BACKEND_HIP_LINE)
+        set(CE_OPENVX_HIP ON)
+    endif()
+endif()
 find_path(CE_HIP_INCLUDE hip/hip_runtime_api.h PATHS ${ROCM_PATH}/include /opt/rocm/include NO_DEFAULT_PATH)
 find_library(CE_HIP_LIBRARY amdhip64 PATHS ${ROCM_PATH}/lib /opt/rocm/lib NO_DEFAULT_PATH)
-if(CE_HIP_INCLUDE AND CE_HIP_LIBRARY)
+if(NOT CE_OPENVX_HIP)
+    message("-- ${PROJECT_NAME}: OpenVX is not built with the HIP backend - HIP device-memory tests disabled")
+elseif(CE_HIP_INCLUDE AND CE_HIP_LIBRARY)
     target_compile_definitions(${PROJECT_NAME} PRIVATE CE_HAVE_HIP=1 __HIP_PLATFORM_AMD__)
     target_include_directories(${PROJECT_NAME} PRIVATE ${CE_HIP_INCLUDE})
     target_link_libraries(${PROJECT_NAME} ${CE_HIP_LIBRARY})

@@ -24,7 +24,7 @@ Every row below was reproduced by running the scripts unmodified in a fresh clon
 | `ctest_only` with the same `CTEST_ARGS` | the original 67-test ctest | 78.50% | 90.23% | 75.47% | 60.74% |
 
 82.31% is the historical baseline (CTS + the ctest suite as it was before coverage_extended); 90.15% is the current number.
-Excluding code that provably cannot run in a HIP build (`unreachable.py`, step 3b section) the `all` run is 92.23% of lines and
+Excluding code that provably cannot run in a HIP build (`unreachable.py`, step 3b section) the `all` run is 91.94% of lines and
 98.36% of functions.
 
 Expected test results behind those numbers:
@@ -113,6 +113,9 @@ bash $S/04_report.sh     # merge + report: cts_only, ctest_only, cts_plus_ctest,
 Run the commands from the repository root, in this order (later steps need the instrumented install from step 1).
 The long steps (02, 03) are best run detached (`nohup ... &`) with the log tailed. Wall times on the reference machine:
 build 19 s, CTS 11.5 min, ctest 14 min, coverage_extended 3 min, report 3 s.
+Every step exits non-zero when anything in it failed: a CTS suite with failures or without a `#REPORT` line (crashed or
+timed out), a failing ctest or coverage_extended pass, a configure error, or a report that could not be produced. Steps
+02-03b still write their profiles, so the report can be generated, but numbers from a failed run are not the reference ones.
 
 What each step does and why:
 
@@ -253,11 +256,14 @@ python3 $S/fn_gaps.py $WORK/coverage/all/coverage.json 60      # biggest remaini
 ```
 
 `unreachable.py` must be given the checkout (it searches the sources to classify header copies and dead code); it stops
-with an error if the path has no sources. Expected first two lines for the reference run:
+with an error if the path has no sources. It reads `coverage.lcov` from the same directory and only excludes lines that
+are uncovered there (after merging every copy of a function), so the reachable percentage cannot be inflated. Expected first
+three lines for the reference run:
 
 ```text
 raw       lines 53135/58939 = 90.15%   functions 1319/1402 = 94.08%   (llvm-cov report: 1312/1362)
-reachable lines 53135/57609 = 92.23%   functions 1319/1341 = 98.36%   (excluded 1330 lines, 61 functions)
+per-line   lines 53060/58871 in coverage.lcov (the exclusions below are lines uncovered there)
+reachable lines 53135/57790 = 91.94%   functions 1319/1341 = 98.36%   (excluded 1149 lines, 61 functions)
 ```
 
 (The script counts functions per object, so its raw function total differs from `llvm-cov report`; use the

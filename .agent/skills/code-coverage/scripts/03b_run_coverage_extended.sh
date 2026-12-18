@@ -15,6 +15,7 @@ cmake -S "$MIVX_SRC/tests/openvx_api_tests/coverage_extended" -B "$B" -DCMAKE_BU
 cmake --build "$B" -j "$JOBS" > "$LOGS/coverage_extended/build.log" 2>&1 \
   || { echo "build failed: $LOGS/coverage_extended/build.log"; exit 1; }
 ulimit -c 0    # the fuzzer provokes crashes in child processes; skip core dumps
+failed=""
 for t in CPU GPU; do
   rm -rf "$PROFRAW/CE_$t"; mkdir -p "$PROFRAW/CE_$t"
   start=$(date +%s)
@@ -23,4 +24,6 @@ for t in CPU GPU; do
   rc=$?
   echo "coverage_extended $t rc=$rc ($(( $(date +%s) - start )) s): $(grep -E '^(PASSED|FAILED):' "$LOGS/coverage_extended/run_$t.log")"
   grep -E '^(PASS|FAIL) section' "$LOGS/coverage_extended/run_$t.log"
+  [ "$rc" -eq 0 ] || failed="$failed $t"
 done
+if [ -n "$failed" ]; then echo "03b_run_coverage_extended: FAILED on:$failed (see $LOGS/coverage_extended); the profiles were still written"; exit 1; fi

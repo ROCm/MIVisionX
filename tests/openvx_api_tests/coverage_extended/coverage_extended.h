@@ -26,6 +26,17 @@ THE SOFTWARE.
 #include <VX/vx.h>
 #include <VX/vxu.h>
 #include <vx_ext_amd.h>
+#if __has_include(<openvx_backend.h>)
+#include <openvx_backend.h>     // ENABLE_HIP / ENABLE_OPENCL of the installed OpenVX library
+#endif
+#ifndef ENABLE_HIP
+#define ENABLE_HIP 0
+#endif
+// tests that need the library's HIP backend (GPU-assigned user kernels, HIP buffers) check CE_OPENVX_HIP
+#define CE_OPENVX_HIP ENABLE_HIP
+#if defined(CE_HAVE_HIP) && !ENABLE_HIP
+#error "CE_HAVE_HIP requires an OpenVX library built with the HIP backend"
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

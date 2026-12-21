@@ -1578,8 +1578,10 @@ VX_API_ENTRY vx_status VX_API_CALL vxSetImagePixelValues(vx_image image, const v
     AgoData * image_data = (AgoData *)image;
     if (agoIsValidData(image_data, VX_TYPE_IMAGE))
     {
+        if (!pixel_value)
+            return VX_ERROR_INVALID_PARAMETERS;
         CAgoLock lock(image_data->ref.context->cs);
-           status = VX_ERROR_INVALID_PARAMETERS;
+        status = VX_ERROR_INVALID_PARAMETERS;
         vx_uint32 x, y, p, width, height;
         vx_size planes = 0;
         vx_rectangle_t rect = {0,0,0,0};

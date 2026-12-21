@@ -9892,6 +9892,8 @@ VX_API_ENTRY vx_status VX_API_CALL vxSetMetaFormatFromReference(vx_meta_format m
             break;
         case VX_TYPE_THRESHOLD:
             meta->data.u.thr.thresh_type = ref->u.thr.thresh_type;
+            meta->data.u.thr.input_format = ref->u.thr.input_format;
+            meta->data.u.thr.output_format = ref->u.thr.output_format;
             break;
         case VX_TYPE_TENSOR:
             meta->data.u.tensor.num_dims = ref->u.tensor.num_dims;
@@ -10892,6 +10894,18 @@ VX_API_ENTRY vx_status VX_API_CALL vxQueryMetaFormatAttribute(vx_meta_format met
             case VX_THRESHOLD_TYPE:
                 if (size == sizeof(vx_enum) && meta->data.ref.type == VX_TYPE_THRESHOLD) {
                     *(vx_enum *)ptr = meta->data.u.thr.thresh_type;
+                    status = VX_SUCCESS;
+                }
+                break;
+            case VX_THRESHOLD_INPUT_FORMAT:
+                if (size == sizeof(vx_df_image) && meta->data.ref.type == VX_TYPE_THRESHOLD) {
+                    *(vx_df_image *)ptr = meta->data.u.thr.input_format;
+                    status = VX_SUCCESS;
+                }
+                break;
+            case VX_THRESHOLD_OUTPUT_FORMAT:
+                if (size == sizeof(vx_df_image) && meta->data.ref.type == VX_TYPE_THRESHOLD) {
+                    *(vx_df_image *)ptr = meta->data.u.thr.output_format;
                     status = VX_SUCCESS;
                 }
                 break;

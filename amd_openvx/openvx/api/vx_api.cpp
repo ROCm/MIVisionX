@@ -9893,6 +9893,13 @@ VX_API_ENTRY vx_status VX_API_CALL vxSetMetaFormatFromReference(vx_meta_format m
         case VX_TYPE_THRESHOLD:
             meta->data.u.thr.thresh_type = ref->u.thr.thresh_type;
             break;
+        case VX_TYPE_TENSOR:
+            meta->data.u.tensor.num_dims = ref->u.tensor.num_dims;
+            memcpy(meta->data.u.tensor.dims, ref->u.tensor.dims,
+                   ref->u.tensor.num_dims * sizeof(vx_size));
+            meta->data.u.tensor.data_type = ref->u.tensor.data_type;
+            meta->data.u.tensor.fixed_point_pos = ref->u.tensor.fixed_point_pos;
+            break;
         case VX_TYPE_MATRIX:
             meta->data.u.mat.type = ref->u.mat.type;
             meta->data.u.mat.columns = ref->u.mat.columns;

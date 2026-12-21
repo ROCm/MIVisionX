@@ -9900,6 +9900,11 @@ VX_API_ENTRY vx_status VX_API_CALL vxSetMetaFormatFromReference(vx_meta_format m
             meta->data.u.tensor.data_type = ref->u.tensor.data_type;
             meta->data.u.tensor.fixed_point_pos = ref->u.tensor.fixed_point_pos;
             break;
+        case VX_TYPE_CONVOLUTION:
+            meta->data.u.conv.columns = ref->u.conv.columns;
+            meta->data.u.conv.rows = ref->u.conv.rows;
+            meta->data.u.conv.shift = ref->u.conv.shift;
+            break;
         case VX_TYPE_MATRIX:
             meta->data.u.mat.type = ref->u.mat.type;
             meta->data.u.mat.columns = ref->u.mat.columns;

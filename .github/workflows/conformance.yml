@@ -134,7 +134,7 @@ jobs:
             canny channel_extract color_convert accumulate
             graph graph_api tensor_api data_objects user_kernel
             tensor_advanced threshold_query graph_import vxu_api
-            coverage_boost vision_coverage pipelining_api
+            coverage_boost vision_coverage pipelining_api coverage_extended
           )
           for test_dir in "${API_TESTS[@]}"; do
             echo "::group::Building ${test_dir}"
@@ -756,6 +756,38 @@ jobs:
           path: profraw/
           if-no-files-found: ignore
 
+  # tests/openvx_api_tests/coverage_extended: targeted tests for paths the CTS and the API tests do not
+  # reach, every section including the kernel fuzzer (ctest leaves the fuzzer out because of its run time).
+  coverage-extended:
+    name: Coverage extended tests
+    runs-on: ubuntu-24.04
+    needs: build-debug
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download debug build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-artifacts-debug
+      - name: Run coverage_extended (all sections)
+        run: |
+          mkdir -p profraw
+          export LD_LIBRARY_PATH=${{ github.workspace }}/install/lib
+          export AGO_DEFAULT_TARGET=CPU
+          # %m, not %p: the program forks worker processes (kernel_fuzz, unaligned); with %p a child would
+          # overwrite its parent's profile, with %m the profiles are merged online
+          export LLVM_PROFILE_FILE=${{ github.workspace }}/profraw/coverage_extended_%m.profraw
+          ulimit -c 0   # the fuzzer provokes crashes in its child processes
+          chmod +x build/api_tests/coverage_extended/openvx_coverage_extended
+          ./build/api_tests/coverage_extended/openvx_coverage_extended
+      - name: Upload profraw
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: profraw-coverage-extended
+          path: profraw/
+          if-no-files-found: ignore
+
   gdf-tests:
     name: GDF tests
     runs-on: ubuntu-24.04
@@ -1141,6 +1173,7 @@ jobs:
       - pipelining-cpu
       - streaming-cpu
       - api-tests
+      - coverage-extended
       - gdf-tests
       - vision-tests
     steps:

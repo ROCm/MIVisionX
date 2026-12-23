@@ -663,6 +663,73 @@ static int test_vxuConvolve(vx_context context) {
     return errors;
 }
 
+// vxuConvolve on an input from vxCreateImageFromHandle: such an image has no border in front of its first row, which the
+// HIP convolve tile loads must handle. The result must not depend on how the input image was created.
+static int test_vxuConvolve_handle_input(vx_context context) {
+    int errors = 0;
+    printf("\n--- Test: vxuConvolve, input from vxCreateImageFromHandle ---\n");
+
+    enum { W = 64, H = 24 };
+    alignas(64) static vx_uint8 mem[W * H];
+    unsigned seed = 12345;
+    for (int i = 0; i < W * H; i++) {
+        seed = seed * 1103515245u + 12345u;
+        mem[i] = (vx_uint8)(seed >> 16);
+    }
+    vx_rectangle_t whole = {0, 0, W, H};
+    vx_imagepatch_addressing_t in_addr = {};
+    in_addr.dim_x = W; in_addr.dim_y = H; in_addr.stride_x = 1; in_addr.stride_y = W;
+    in_addr.scale_x = in_addr.scale_y = VX_SCALE_UNITY; in_addr.step_x = in_addr.step_y = 1;
+    vx_image created = vxCreateImage(context, W, H, VX_DF_IMAGE_U8);
+    CHECK_NULL(created, "created");
+    if (created) CHECK_STATUS(vxCopyImagePatch(created, &whole, 0, &in_addr, mem, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+    void *ptr = mem;
+    vx_image handle = vxCreateImageFromHandle(context, VX_DF_IMAGE_U8, &in_addr, &ptr, VX_MEMORY_TYPE_HOST);
+    CHECK_NULL(handle, "handle");
+
+    // the kernel sizes that have a tile-loading HIP kernel, with a U8 and an S16 output
+    static const int sizes[6][2] = {{3, 3}, {5, 5}, {7, 7}, {9, 9}, {3, 9}, {9, 3}};   // columns, rows
+    for (int k = 0; k < 6 && created && handle; k++) {
+        for (int s16 = 0; s16 < 2; s16++) {
+            const int cols = sizes[k][0], rows = sizes[k][1], es = s16 ? 2 : 1;
+            vx_convolution conv = vxCreateConvolution(context, cols, rows);
+            vx_int16 coefficients[81];
+            for (int i = 0; i < cols * rows; i++) coefficients[i] = (vx_int16)(i % 3 + 1);
+            vx_uint32 scale = 64;
+            CHECK_NULL(conv, "conv");
+            if (!conv) continue;
+            CHECK_STATUS(vxCopyConvolutionCoefficients(conv, coefficients, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+            CHECK_STATUS(vxSetConvolutionAttribute(conv, VX_CONVOLUTION_SCALE, &scale, sizeof(scale)));
+            const vx_df_image out_format = s16 ? VX_DF_IMAGE_S16 : VX_DF_IMAGE_U8;
+            vx_image out_created = vxCreateImage(context, W, H, out_format);
+            vx_image out_handle = vxCreateImage(context, W, H, out_format);
+            CHECK_STATUS(vxuConvolve(context, created, conv, out_created));
+            CHECK_STATUS(vxuConvolve(context, handle, conv, out_handle));
+            static vx_uint8 a[W * H * 2], b[W * H * 2];
+            vx_imagepatch_addressing_t out_addr = {};
+            out_addr.dim_x = W; out_addr.dim_y = H; out_addr.stride_x = es; out_addr.stride_y = W * es;
+            out_addr.scale_x = out_addr.scale_y = VX_SCALE_UNITY; out_addr.step_x = out_addr.step_y = 1;
+            CHECK_STATUS(vxCopyImagePatch(out_created, &whole, 0, &out_addr, a, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+            CHECK_STATUS(vxCopyImagePatch(out_handle, &whole, 0, &out_addr, b, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+            int bad = 0;
+            for (int y = rows / 2; y < H - rows / 2; y++)
+                for (int x = cols / 2; x < W - cols / 2; x++)
+                    if (memcmp(&a[(y * W + x) * es], &b[(y * W + x) * es], es) != 0) bad++;
+            if (bad) {
+                printf("  FAIL: %dx%d convolve, %s output: %d interior pixels differ between a handle and a created input\n", cols, rows, s16 ? "S16" : "U8", bad);
+                errors++;
+            }
+            vxReleaseImage(&out_created);
+            vxReleaseImage(&out_handle);
+            vxReleaseConvolution(&conv);
+        }
+    }
+    if (created) vxReleaseImage(&created);
+    if (handle) vxReleaseImage(&handle);
+    if (errors == 0) printf("  PASS: vxuConvolve, input from vxCreateImageFromHandle\n");
+    return errors;
+}
+
 // ---------------------------------------------------------------------------
 // Test 21: vxuGaussianPyramid
 // ---------------------------------------------------------------------------
@@ -1438,6 +1505,7 @@ int main() {
 
     // Convolution and pyramids
     total_errors += test_vxuConvolve(context);
+    total_errors += test_vxuConvolve_handle_input(context);
     total_errors += test_vxuGaussianPyramid(context);
     total_errors += test_vxuLaplacianPyramid(context);
     total_errors += test_vxuLaplacianReconstruct(context);

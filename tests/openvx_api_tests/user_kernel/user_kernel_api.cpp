@@ -89,6 +89,140 @@ static vx_status VX_CALLBACK user_kernel_validator(vx_node node, const vx_refere
     return VX_SUCCESS;
 }
 
+// The exemplar graphs are only verified.
+static vx_status VX_CALLBACK exemplar_kernel_func(vx_node, const vx_reference *, vx_uint32) {
+    return VX_ERROR_NOT_SUPPORTED;
+}
+
+static vx_status VX_CALLBACK exemplar_validator(vx_node, const vx_reference parameters[],
+                                               vx_uint32, vx_meta_format metas[]) {
+    return vxSetMetaFormatFromReference(metas[1], parameters[0]);
+}
+
+static constexpr vx_enum threshold_type = VX_THRESHOLD_TYPE_RANGE;
+static constexpr vx_df_image threshold_input_format = VX_DF_IMAGE_S16;
+static constexpr vx_df_image threshold_output_format = VX_DF_IMAGE_U8;
+
+static vx_status VX_CALLBACK threshold_exemplar_validator(vx_node node, const vx_reference parameters[],
+                                                         vx_uint32 num, vx_meta_format metas[]) {
+    vx_status status = exemplar_validator(node, parameters, num, metas);
+    if (status != VX_SUCCESS)
+        return status;
+
+    // Graph verification checks the threshold type. Query the meta-format to
+    // also check that both image formats were copied from the exemplar.
+    int errors = 0;
+    vx_enum type = 0;
+    vx_df_image input_format = 0, output_format = 0;
+    CHECK_STATUS(vxQueryMetaFormatAttribute(metas[1], VX_THRESHOLD_TYPE, &type, sizeof(type)));
+    CHECK_STATUS(vxQueryMetaFormatAttribute(metas[1], VX_THRESHOLD_INPUT_FORMAT, &input_format, sizeof(input_format)));
+    CHECK_STATUS(vxQueryMetaFormatAttribute(metas[1], VX_THRESHOLD_OUTPUT_FORMAT, &output_format, sizeof(output_format)));
+    if (type != threshold_type || input_format != threshold_input_format || output_format != threshold_output_format) {
+        printf("ERROR: threshold metadata was type=%d, input=0x%08x, output=0x%08x\n",
+               type, input_format, output_format);
+        errors++;
+    }
+    return errors ? VX_FAILURE : VX_SUCCESS;
+}
+
+static int verify_exemplar(vx_context context, const char *name, vx_enum type,
+                           vx_reference exemplar, vx_reference output, vx_status expected,
+                           vx_kernel_validate_f validator = exemplar_validator) {
+    int errors = 0;
+    vx_enum kernel_id = 0;
+    CHECK_STATUS(vxGetStatus(exemplar));
+    CHECK_STATUS(vxGetStatus(output));
+    CHECK_STATUS(vxAllocateUserKernelId(context, &kernel_id));
+    if (errors)
+        return errors;
+
+    vx_kernel kernel = vxAddUserKernel(context, name, kernel_id, exemplar_kernel_func, 2,
+                                      validator, nullptr, nullptr);
+    CHECK_STATUS(vxGetStatus((vx_reference)kernel));
+    if (errors)
+        return errors;
+
+    CHECK_STATUS(vxAddParameterToKernel(kernel, 0, VX_INPUT, type, VX_PARAMETER_STATE_REQUIRED));
+    CHECK_STATUS(vxAddParameterToKernel(kernel, 1, VX_OUTPUT, type, VX_PARAMETER_STATE_REQUIRED));
+    CHECK_STATUS(vxFinalizeKernel(kernel));
+
+    vx_graph graph = vxCreateGraph(context);
+    vx_node node = nullptr;
+    CHECK_STATUS(vxGetStatus((vx_reference)graph));
+    if (!errors) {
+        node = vxCreateGenericNode(graph, kernel);
+        CHECK_STATUS(vxGetStatus((vx_reference)node));
+    }
+    if (!errors) {
+        CHECK_STATUS(vxSetParameterByIndex(node, 0, exemplar));
+        CHECK_STATUS(vxSetParameterByIndex(node, 1, output));
+    }
+    if (!errors) {
+        vx_status status = vxVerifyGraph(graph);
+        if (status != expected) {
+            printf("ERROR: %s: vxVerifyGraph returned %d (expected %d)\n", name, status, expected);
+            errors++;
+        } else {
+            printf("STATUS: %s: vxVerifyGraph returned %d as expected\n", name, status);
+        }
+    }
+
+    if (node)
+        CHECK_STATUS(vxReleaseNode(&node));
+    if (graph)
+        CHECK_STATUS(vxReleaseGraph(&graph));
+    CHECK_STATUS(vxRemoveKernel(kernel));
+    return errors;
+}
+
+static int test_meta_format_exemplars(vx_context context) {
+    int errors = 0;
+    printf("\n=== Meta-format exemplars ===\n");
+
+    // Verification checks all tensor attributes against this concrete output.
+    const vx_size dims[] = {2, 3, 5};
+    vx_tensor tensor = vxCreateTensor(context, 3, dims, VX_TYPE_INT16, 7);
+    vx_tensor tensor_output = vxCreateTensor(context, 3, dims, VX_TYPE_INT16, 7);
+    errors += verify_exemplar(context, "test.tensor_exemplar", VX_TYPE_TENSOR,
+                              (vx_reference)tensor, (vx_reference)tensor_output, VX_SUCCESS);
+    CHECK_STATUS(vxReleaseTensor(&tensor_output));
+    CHECK_STATUS(vxReleaseTensor(&tensor));
+
+    const vx_uint32 scale = 4;
+    vx_convolution convolution = vxCreateConvolution(context, 3, 5);
+    CHECK_STATUS(vxSetConvolutionAttribute(convolution, VX_CONVOLUTION_SCALE, &scale, sizeof(scale)));
+    const struct {
+        const char *name;
+        vx_size columns;
+        vx_size rows;
+        vx_uint32 scale;
+        vx_status expected;
+    } convolution_cases[] = {
+        {"test.convolution_exemplar",         3, 5, scale, VX_SUCCESS},
+        {"test.convolution_exemplar_columns", 5, 5, scale, VX_ERROR_INVALID_DIMENSION},
+        {"test.convolution_exemplar_rows",    3, 3, scale, VX_ERROR_INVALID_DIMENSION},
+        {"test.convolution_exemplar_scale",   3, 5, 2,     VX_ERROR_INVALID_VALUE},
+    };
+    for (const auto &test : convolution_cases) {
+        vx_convolution output = vxCreateConvolution(context, test.columns, test.rows);
+        CHECK_STATUS(vxSetConvolutionAttribute(output, VX_CONVOLUTION_SCALE, &test.scale, sizeof(test.scale)));
+        errors += verify_exemplar(context, test.name, VX_TYPE_CONVOLUTION,
+                                  (vx_reference)convolution, (vx_reference)output, test.expected);
+        CHECK_STATUS(vxReleaseConvolution(&output));
+    }
+    CHECK_STATUS(vxReleaseConvolution(&convolution));
+
+    vx_threshold threshold = vxCreateThresholdForImage(context, threshold_type, threshold_input_format, threshold_output_format);
+    vx_threshold threshold_output = vxCreateThresholdForImage(context, threshold_type, threshold_input_format, threshold_output_format);
+    errors += verify_exemplar(context, "test.threshold_exemplar", VX_TYPE_THRESHOLD,
+                              (vx_reference)threshold, (vx_reference)threshold_output, VX_SUCCESS,
+                              threshold_exemplar_validator);
+    CHECK_STATUS(vxReleaseThreshold(&threshold_output));
+    CHECK_STATUS(vxReleaseThreshold(&threshold));
+
+    return errors;
+}
+
 static int test_kernel_api(vx_context context) {
     int errors = 0;
     printf("\n=== Kernel API ===\n");
@@ -342,6 +476,7 @@ int main() {
     }
 
     errors += test_kernel_api(context);
+    errors += test_meta_format_exemplars(context);
     errors += test_context_api(context);
     errors += test_graph_api(context);
 

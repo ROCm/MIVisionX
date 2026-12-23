@@ -10267,8 +10267,8 @@ VX_API_ENTRY vx_status VX_API_CALL vxQueryTensor(vx_tensor tensor, vx_enum attri
 
 // Row-by-row (dimension 0) copy between a tensor and user memory for every dimension of the patch
 // [start, end): dimensions 1 .. num_of_dims-1 are walked, so 5-D and 6-D tensors are copied in full,
-// and each row copies only the patch's [start[0], end[0]) elements. Offsets keep the established
-// convention: absolute indices for both the tensor and the user buffer.
+// and each row copies only the patch's [start[0], end[0]) elements. The tensor is addressed by absolute
+// index; the user buffer holds only the patch, so it is addressed by (index - start).
 static void agoCopyTensorRows(AgoData * data, vx_size num_of_dims, const vx_size * start, const vx_size * end,
                               const vx_size * user_stride, vx_uint8 * user_ptr, bool toUser)
 {
@@ -10280,7 +10280,7 @@ static void agoCopyTensorRows(AgoData * data, vx_size num_of_dims, const vx_size
         vx_size offset = 0, uoffset = 0;
         for (vx_size i = 0; i < num_of_dims; i++) {
             offset += data->u.tensor.stride[i] * index[i];
-            uoffset += user_stride[i] * index[i];
+            uoffset += user_stride[i] * (index[i] - start[i]);
         }
         if (toUser)
             memcpy(user_ptr + uoffset, data->buffer + offset, size0);

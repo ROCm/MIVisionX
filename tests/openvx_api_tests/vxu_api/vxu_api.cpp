@@ -886,6 +886,69 @@ static int test_vxuWarpPerspective(vx_context context) {
     return errors;
 }
 
+// Nearest WarpPerspective with a constant border, compared with a scalar reference: maps entirely inside the source (the path that
+// skips the border checks), maps that leave it, and widths that are not a multiple of 4. The source is a handle image whose row
+// padding and following rows hold 200, so a read outside the image changes the result. No map samples the last column or row.
+static int test_vxuWarpPerspective_nearest_constant(vx_context context) {
+    int errors = 0;
+    printf("\n--- Test: vxuWarpPerspective nearest, constant border ---\n");
+
+    vx_border_t border = {VX_BORDER_CONSTANT};
+    border.constant_value.U8 = 77;
+    CHECK_STATUS(vxSetContextAttribute(context, VX_CONTEXT_IMMEDIATE_BORDER, &border, sizeof(border)));
+
+    // source (sx, sy) = (scale * x + ox, scale * y + oy); the fractions never sit on a pixel boundary
+    struct { int sw, sh, dw, dh; float scale, ox, oy; const char *name; } cases[] = {
+        {64, 32, 64, 32, 0.5f, 4.25f, 3.25f, "inside"},
+        {30, 18, 30, 18, 0.5f, 2.25f, 2.25f, "width 30, inside"},
+        {64, 32, 64, 32, 2.0f, 0.25f, 0.25f, "leaves the image"},
+        {30, 18, 30, 18, 2.0f, 0.25f, 0.25f, "width 30, leaves the image"},
+        {61, 40, 16, 8, 4.1f, 0.25f, 0.25f, "ends just past the right edge"},
+    };
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        const int sw = cases[k].sw, sh = cases[k].sh, dw = cases[k].dw, dh = cases[k].dh, stride = sw + 16;
+        static vx_uint8 in_buf[(40 + 16) * (64 + 16)], out_buf[64 * 32];
+        memset(in_buf, 200, sizeof(in_buf));
+        for (int y = 0; y < sh; y++)
+            for (int x = 0; x < sw; x++) in_buf[y * stride + x] = (vx_uint8)((x * 7 + y * 13) % 251);
+        vx_imagepatch_addressing_t in_addr = {};
+        in_addr.dim_x = sw; in_addr.dim_y = sh; in_addr.stride_x = 1; in_addr.stride_y = stride;
+        in_addr.scale_x = in_addr.scale_y = VX_SCALE_UNITY; in_addr.step_x = in_addr.step_y = 1;
+        void *ptr = in_buf;
+        vx_image in = vxCreateImageFromHandle(context, VX_DF_IMAGE_U8, &in_addr, &ptr, VX_MEMORY_TYPE_HOST);
+        vx_image out = vxCreateImage(context, dw, dh, VX_DF_IMAGE_U8);
+        vx_matrix mat = vxCreateMatrix(context, VX_TYPE_FLOAT32, 3, 3);
+        CHECK_NULL(in, "in");
+        CHECK_NULL(out, "out");
+        CHECK_NULL(mat, "mat");
+        if (!in || !out || !mat) { errors++; continue; }
+        vx_float32 m[9] = {cases[k].scale, 0, 0, 0, cases[k].scale, 0, cases[k].ox, cases[k].oy, 1};
+        CHECK_STATUS(vxCopyMatrix(mat, m, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+        CHECK_STATUS(vxuWarpPerspective(context, in, mat, VX_INTERPOLATION_NEAREST_NEIGHBOR, out));
+        vx_rectangle_t whole = {0, 0, (vx_uint32)dw, (vx_uint32)dh};
+        vx_imagepatch_addressing_t out_addr = {};
+        out_addr.dim_x = dw; out_addr.dim_y = dh; out_addr.stride_x = 1; out_addr.stride_y = dw;
+        out_addr.scale_x = out_addr.scale_y = VX_SCALE_UNITY; out_addr.step_x = out_addr.step_y = 1;
+        CHECK_STATUS(vxCopyImagePatch(out, &whole, 0, &out_addr, out_buf, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+        int bad = 0;
+        for (int y = 0; y < dh; y++)
+            for (int x = 0; x < dw; x++) {
+                const int sx = (int)(cases[k].scale * x + cases[k].ox), sy = (int)(cases[k].scale * y + cases[k].oy);
+                const int expected = (sx < sw && sy < sh) ? (vx_uint8)((sx * 7 + sy * 13) % 251) : 77;
+                if (out_buf[y * dw + x] != expected) bad++;
+            }
+        if (bad) {
+            printf("  FAIL: %s: %d wrong pixels\n", cases[k].name, bad);
+            errors++;
+        }
+        vxReleaseImage(&in);
+        vxReleaseImage(&out);
+        vxReleaseMatrix(&mat);
+    }
+    if (errors == 0) printf("  PASS: vxuWarpPerspective nearest, constant border\n");
+    return errors;
+}
+
 // ---------------------------------------------------------------------------
 // Test 28: vxuHarrisCorners
 // ---------------------------------------------------------------------------
@@ -1449,6 +1512,7 @@ int main() {
     // Geometric transformations
     total_errors += test_vxuWarpAffine(context);
     total_errors += test_vxuWarpPerspective(context);
+    total_errors += test_vxuWarpPerspective_nearest_constant(context);
 
     // Feature detection
     total_errors += test_vxuHarrisCorners(context);

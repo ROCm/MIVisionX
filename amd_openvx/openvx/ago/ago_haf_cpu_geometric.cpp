@@ -2440,8 +2440,22 @@ vx_uint8				 * pLocalData
 	const float f = matrix->matrix[2][1];		
 	const float i = matrix->matrix[2][2];
 
-	// can't assume if end points in the warped image is within boundary, all the warped image is within boundary
+	// the unchecked path is used only when every sample, including the unused lanes of the last group of 4, is at least one pixel
+	// inside the source; with a positive denominator the mapped rectangle is bounded by its four corners
 	bool bBoder = 1;
+	{
+		const double xe = (double)(((dstWidth + 3) & ~3u) - 1), ye = (double)dstHeight - 1.0;
+		const double cx[4] = { 0.0, xe, 0.0, xe }, cy[4] = { 0.0, 0.0, ye, ye };
+		bool inside = true;
+		for (int k = 0; k < 4; k++) {
+			const double z = (double)g * cx[k] + (double)h * cy[k] + (double)i;
+			if (!(z > 0.0)) { inside = false; break; }
+			const double sx = ((double)a * cx[k] + (double)b * cy[k] + (double)c) / z;
+			const double sy = ((double)d * cx[k] + (double)e * cy[k] + (double)f) / z;
+			if (sx < 1.0 || sy < 1.0 || sx > (double)srcWidth - 2.0 || sy > (double)srcHeight - 2.0) { inside = false; break; }
+		}
+		bBoder = !inside;
+	}
 
 	XMM128 mask;
 	__m128 xdest, ydest, zdest;

@@ -872,56 +872,60 @@ static int test_vxuWarp_bilinear_constant_edges(vx_context context) {
     CHECK_STATUS(vxSetContextAttribute(context, VX_CONTEXT_IMMEDIATE_BORDER, &border, sizeof(border)));
 
     // x' = x + 0.5 (shift == 0) or y' = y + 0.5 (shift == 1) on an image of 100s: the last column / row samples halfway to
-    // the outside, i.e. 0.5 * 100 + 0.5 * 0 = 50; everything else is 100
+    // the outside, i.e. 0.5 * 100 + 0.5 * 0 = 50; everything else is 100. With an output half the size of the input every
+    // tap is inside the input, so all pixels are 100
     for (int fill = 0; fill <= 200; fill += 200) {
         for (int perspective = 0; perspective < 2; perspective++) {
             for (int shift = 0; shift < 2; shift++) {
-                memset(mem, fill, sizeof(mem));                      // the bytes after each row and after the last row
-                for (int y = 0; y < H; y++) memset(mem + y * STRIDE, 100, W);
-                vx_imagepatch_addressing_t addr = {};
-                addr.dim_x = W; addr.dim_y = H; addr.stride_x = 1; addr.stride_y = STRIDE;
-                addr.scale_x = addr.scale_y = VX_SCALE_UNITY; addr.step_x = addr.step_y = 1;
-                void *ptr = mem;
-                vx_image in = vxCreateImageFromHandle(context, VX_DF_IMAGE_U8, &addr, &ptr, VX_MEMORY_TYPE_HOST);
-                vx_image out = vxCreateImage(context, W, H, VX_DF_IMAGE_U8);
-                CHECK_NULL(in, "in");
-                CHECK_NULL(out, "out");
-                vx_matrix mat = NULL;
-                if (perspective) {
-                    vx_float32 m[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-                    m[shift ? 7 : 6] = 0.5f;
-                    mat = vxCreateMatrix(context, VX_TYPE_FLOAT32, 3, 3);
-                    CHECK_NULL(mat, "mat");
-                    if (mat) CHECK_STATUS(vxCopyMatrix(mat, m, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
-                    if (in && out && mat) CHECK_STATUS(vxuWarpPerspective(context, in, mat, VX_INTERPOLATION_BILINEAR, out));
-                } else {
-                    vx_float32 m[6] = {1, 0, 0, 1, 0, 0};
-                    m[shift ? 5 : 4] = 0.5f;
-                    mat = vxCreateMatrix(context, VX_TYPE_FLOAT32, 2, 3);
-                    CHECK_NULL(mat, "mat");
-                    if (mat) CHECK_STATUS(vxCopyMatrix(mat, m, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
-                    if (in && out && mat) CHECK_STATUS(vxuWarpAffine(context, in, mat, VX_INTERPOLATION_BILINEAR, out));
-                }
-                vx_uint8 res[W * H] = {};
-                vx_rectangle_t whole = {0, 0, W, H};
-                vx_imagepatch_addressing_t out_addr = {};
-                out_addr.dim_x = W; out_addr.dim_y = H; out_addr.stride_x = 1; out_addr.stride_y = W;
-                out_addr.scale_x = out_addr.scale_y = VX_SCALE_UNITY; out_addr.step_x = out_addr.step_y = 1;
-                if (out) CHECK_STATUS(vxCopyImagePatch(out, &whole, 0, &out_addr, res, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
-                int bad = 0;
-                for (int y = 0; y < H; y++)
-                    for (int x = 0; x < W; x++) {
-                        const int expected = ((shift == 0 && x == W - 1) || (shift == 1 && y == H - 1)) ? 50 : 100;
-                        if (abs((int)res[y * W + x] - expected) > 1) bad++;
+                for (int small = 0; small < 2; small++) {
+                    const int OW = small ? W / 2 : W, OH = small ? H / 2 : H;
+                    memset(mem, fill, sizeof(mem));                      // the bytes after each row and after the last row
+                    for (int y = 0; y < H; y++) memset(mem + y * STRIDE, 100, W);
+                    vx_imagepatch_addressing_t addr = {};
+                    addr.dim_x = W; addr.dim_y = H; addr.stride_x = 1; addr.stride_y = STRIDE;
+                    addr.scale_x = addr.scale_y = VX_SCALE_UNITY; addr.step_x = addr.step_y = 1;
+                    void *ptr = mem;
+                    vx_image in = vxCreateImageFromHandle(context, VX_DF_IMAGE_U8, &addr, &ptr, VX_MEMORY_TYPE_HOST);
+                    vx_image out = vxCreateImage(context, OW, OH, VX_DF_IMAGE_U8);
+                    CHECK_NULL(in, "in");
+                    CHECK_NULL(out, "out");
+                    vx_matrix mat = NULL;
+                    if (perspective) {
+                        vx_float32 m[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+                        m[shift ? 7 : 6] = 0.5f;
+                        mat = vxCreateMatrix(context, VX_TYPE_FLOAT32, 3, 3);
+                        CHECK_NULL(mat, "mat");
+                        if (mat) CHECK_STATUS(vxCopyMatrix(mat, m, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+                        if (in && out && mat) CHECK_STATUS(vxuWarpPerspective(context, in, mat, VX_INTERPOLATION_BILINEAR, out));
+                    } else {
+                        vx_float32 m[6] = {1, 0, 0, 1, 0, 0};
+                        m[shift ? 5 : 4] = 0.5f;
+                        mat = vxCreateMatrix(context, VX_TYPE_FLOAT32, 2, 3);
+                        CHECK_NULL(mat, "mat");
+                        if (mat) CHECK_STATUS(vxCopyMatrix(mat, m, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+                        if (in && out && mat) CHECK_STATUS(vxuWarpAffine(context, in, mat, VX_INTERPOLATION_BILINEAR, out));
                     }
-                if (bad) {
-                    printf("  FAIL: %s, %s shift, %d after the image: %d wrong pixels (last column/row reads %d / %d, expected 50)\n",
-                           perspective ? "WarpPerspective" : "WarpAffine", shift ? "y" : "x", fill, bad, res[W - 1], res[(H - 1) * W]);
-                    errors++;
+                    vx_uint8 res[W * H] = {};
+                    vx_rectangle_t whole = {0, 0, (vx_uint32)OW, (vx_uint32)OH};
+                    vx_imagepatch_addressing_t out_addr = {};
+                    out_addr.dim_x = OW; out_addr.dim_y = OH; out_addr.stride_x = 1; out_addr.stride_y = OW;
+                    out_addr.scale_x = out_addr.scale_y = VX_SCALE_UNITY; out_addr.step_x = out_addr.step_y = 1;
+                    if (out) CHECK_STATUS(vxCopyImagePatch(out, &whole, 0, &out_addr, res, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+                    int bad = 0;
+                    for (int y = 0; y < OH; y++)
+                        for (int x = 0; x < OW; x++) {
+                            const int expected = !small && ((shift == 0 && x == W - 1) || (shift == 1 && y == H - 1)) ? 50 : 100;
+                            if (abs((int)res[y * OW + x] - expected) > 1) bad++;
+                        }
+                    if (bad) {
+                        printf("  FAIL: %s, %s shift, %s output, %d after the image: %d wrong pixels\n",
+                               perspective ? "WarpPerspective" : "WarpAffine", shift ? "y" : "x", small ? "half-size" : "full-size", fill, bad);
+                        errors++;
+                    }
+                    if (in) vxReleaseImage(&in);
+                    if (out) vxReleaseImage(&out);
+                    if (mat) vxReleaseMatrix(&mat);
                 }
-                if (in) vxReleaseImage(&in);
-                if (out) vxReleaseImage(&out);
-                if (mat) vxReleaseMatrix(&mat);
             }
         }
     }

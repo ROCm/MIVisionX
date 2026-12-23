@@ -345,7 +345,8 @@ __device__ __forceinline__ float hip_bilinear_sample_FXY_constant(const uchar *p
     fy1 = hip_fract(sy, &ii);
     fy0 = 1.0f - fy1;
     y = (int)ii;
-    if (((uint)x) < width && ((uint)y) < height) {
+    // the fast path reads (x, y), (x + 1, y), (x, y + 1) and (x + 1, y + 1): only take it when all four are inside
+    if (((uint)x) < width - 1u && ((uint)y) < height - 1u) {
         p += y * stride;
         return hip_bilinear_sample(p, stride, 1, fy0, fy1, x, fx0, fx1);
     }

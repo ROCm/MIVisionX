@@ -1279,8 +1279,8 @@ Hip_WarpPerspective_U8_U8_Nearest_Constant(uint dstWidth, uint dstHeight,
     uint dstIdx =  y * dstImageStrideInBytes + x;
     int valid = (int)min(dstWidth - (uint)x, 8u);
 
-    srcWidth -= 2;
-    srcHeight -= 2;
+    srcWidth -= 1;
+    srcHeight -= 1;
     uint2 dst;
     float sx, sy, sz, isz;
     uint mask, v;

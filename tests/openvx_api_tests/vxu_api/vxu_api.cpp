@@ -831,6 +831,55 @@ static int test_vxuConvertDepth(vx_context context) {
     return errors;
 }
 
+// Nearest warps with a constant border: a shift of a quarter pixel keeps every sample inside the image, so the last column and the
+// last row of the output must hold the image value (100), not the border value (0).
+static int test_vxuWarp_nearest_constant_last_column(vx_context context) {
+    int errors = 0;
+    printf("\n--- Test: nearest warp with a constant border, last column and row ---\n");
+
+    vx_border_t border = {VX_BORDER_CONSTANT};
+    border.constant_value.U8 = 0;
+    CHECK_STATUS(vxSetContextAttribute(context, VX_CONTEXT_IMMEDIATE_BORDER, &border, sizeof(border)));
+
+    enum { W = 64, H = 32 };
+    for (int perspective = 0; perspective < 2; perspective++) {
+        vx_image in = createUniformU8(context, W, H, 100);
+        vx_image out = vxCreateImage(context, W, H, VX_DF_IMAGE_U8);
+        vx_matrix mat = vxCreateMatrix(context, VX_TYPE_FLOAT32, perspective ? 3 : 2, 3);
+        CHECK_NULL(in, "in");
+        CHECK_NULL(out, "out");
+        CHECK_NULL(mat, "mat");
+        if (!in || !out || !mat) { errors++; continue; }
+        if (perspective) {
+            vx_float32 m[9] = {1, 0, 0, 0, 1, 0, 0.25f, 0.25f, 1};
+            CHECK_STATUS(vxCopyMatrix(mat, m, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+            CHECK_STATUS(vxuWarpPerspective(context, in, mat, VX_INTERPOLATION_NEAREST_NEIGHBOR, out));
+        } else {
+            vx_float32 m[6] = {1, 0, 0, 1, 0.25f, 0.25f};
+            CHECK_STATUS(vxCopyMatrix(mat, m, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+            CHECK_STATUS(vxuWarpAffine(context, in, mat, VX_INTERPOLATION_NEAREST_NEIGHBOR, out));
+        }
+        vx_uint8 res[W * H] = {};
+        vx_rectangle_t whole = {0, 0, W, H};
+        vx_imagepatch_addressing_t addr = {};
+        addr.dim_x = W; addr.dim_y = H; addr.stride_x = 1; addr.stride_y = W;
+        addr.scale_x = addr.scale_y = VX_SCALE_UNITY; addr.step_x = addr.step_y = 1;
+        CHECK_STATUS(vxCopyImagePatch(out, &whole, 0, &addr, res, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+        int bad = 0;
+        for (int i = 0; i < W * H; i++)
+            if (res[i] != 100) bad++;
+        if (bad) {
+            printf("  FAIL: %s: %d of %d pixels are not 100\n", perspective ? "WarpPerspective" : "WarpAffine", bad, W * H);
+            errors++;
+        }
+        vxReleaseImage(&in);
+        vxReleaseImage(&out);
+        vxReleaseMatrix(&mat);
+    }
+    if (errors == 0) printf("  PASS: nearest warp with a constant border, last column and row\n");
+    return errors;
+}
+
 // ---------------------------------------------------------------------------
 // Test 26: vxuWarpAffine
 // ---------------------------------------------------------------------------
@@ -1447,6 +1496,7 @@ int main() {
     total_errors += test_vxuConvertDepth(context);
 
     // Geometric transformations
+    total_errors += test_vxuWarp_nearest_constant_last_column(context);
     total_errors += test_vxuWarpAffine(context);
     total_errors += test_vxuWarpPerspective(context);
 

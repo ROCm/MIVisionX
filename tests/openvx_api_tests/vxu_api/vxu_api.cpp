@@ -859,6 +859,76 @@ static int test_vxuWarpAffine(vx_context context) {
     return errors;
 }
 
+// Bilinear WarpAffine / WarpPerspective with VX_BORDER_CONSTANT: the neighbour to the right of the last column and below the
+// last row is outside the image and must be the border value, not whatever follows the image in memory.
+static int test_vxuWarp_bilinear_constant_edges(vx_context context) {
+    int errors = 0;
+    printf("\n--- Test: bilinear warp with a constant border, last column and row ---\n");
+
+    enum { W = 16, H = 4, STRIDE = 32 };
+    alignas(64) static vx_uint8 mem[STRIDE * (H + 1)];
+    vx_border_t border = {VX_BORDER_CONSTANT};
+    border.constant_value.U8 = 0;
+    CHECK_STATUS(vxSetContextAttribute(context, VX_CONTEXT_IMMEDIATE_BORDER, &border, sizeof(border)));
+
+    // x' = x + 0.5 (shift == 0) or y' = y + 0.5 (shift == 1) on an image of 100s: the last column / row samples halfway to
+    // the outside, i.e. 0.5 * 100 + 0.5 * 0 = 50; everything else is 100
+    for (int fill = 0; fill <= 200; fill += 200) {
+        for (int perspective = 0; perspective < 2; perspective++) {
+            for (int shift = 0; shift < 2; shift++) {
+                memset(mem, fill, sizeof(mem));                      // the bytes after each row and after the last row
+                for (int y = 0; y < H; y++) memset(mem + y * STRIDE, 100, W);
+                vx_imagepatch_addressing_t addr = {};
+                addr.dim_x = W; addr.dim_y = H; addr.stride_x = 1; addr.stride_y = STRIDE;
+                addr.scale_x = addr.scale_y = VX_SCALE_UNITY; addr.step_x = addr.step_y = 1;
+                void *ptr = mem;
+                vx_image in = vxCreateImageFromHandle(context, VX_DF_IMAGE_U8, &addr, &ptr, VX_MEMORY_TYPE_HOST);
+                vx_image out = vxCreateImage(context, W, H, VX_DF_IMAGE_U8);
+                CHECK_NULL(in, "in");
+                CHECK_NULL(out, "out");
+                vx_matrix mat = NULL;
+                if (perspective) {
+                    vx_float32 m[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+                    m[shift ? 7 : 6] = 0.5f;
+                    mat = vxCreateMatrix(context, VX_TYPE_FLOAT32, 3, 3);
+                    CHECK_NULL(mat, "mat");
+                    if (mat) CHECK_STATUS(vxCopyMatrix(mat, m, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+                    if (in && out && mat) CHECK_STATUS(vxuWarpPerspective(context, in, mat, VX_INTERPOLATION_BILINEAR, out));
+                } else {
+                    vx_float32 m[6] = {1, 0, 0, 1, 0, 0};
+                    m[shift ? 5 : 4] = 0.5f;
+                    mat = vxCreateMatrix(context, VX_TYPE_FLOAT32, 2, 3);
+                    CHECK_NULL(mat, "mat");
+                    if (mat) CHECK_STATUS(vxCopyMatrix(mat, m, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+                    if (in && out && mat) CHECK_STATUS(vxuWarpAffine(context, in, mat, VX_INTERPOLATION_BILINEAR, out));
+                }
+                vx_uint8 res[W * H] = {};
+                vx_rectangle_t whole = {0, 0, W, H};
+                vx_imagepatch_addressing_t out_addr = {};
+                out_addr.dim_x = W; out_addr.dim_y = H; out_addr.stride_x = 1; out_addr.stride_y = W;
+                out_addr.scale_x = out_addr.scale_y = VX_SCALE_UNITY; out_addr.step_x = out_addr.step_y = 1;
+                if (out) CHECK_STATUS(vxCopyImagePatch(out, &whole, 0, &out_addr, res, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+                int bad = 0;
+                for (int y = 0; y < H; y++)
+                    for (int x = 0; x < W; x++) {
+                        const int expected = ((shift == 0 && x == W - 1) || (shift == 1 && y == H - 1)) ? 50 : 100;
+                        if (abs((int)res[y * W + x] - expected) > 1) bad++;
+                    }
+                if (bad) {
+                    printf("  FAIL: %s, %s shift, %d after the image: %d wrong pixels (last column/row reads %d / %d, expected 50)\n",
+                           perspective ? "WarpPerspective" : "WarpAffine", shift ? "y" : "x", fill, bad, res[W - 1], res[(H - 1) * W]);
+                    errors++;
+                }
+                if (in) vxReleaseImage(&in);
+                if (out) vxReleaseImage(&out);
+                if (mat) vxReleaseMatrix(&mat);
+            }
+        }
+    }
+    if (errors == 0) printf("  PASS: bilinear warp with a constant border, last column and row\n");
+    return errors;
+}
+
 // ---------------------------------------------------------------------------
 // Test 27: vxuWarpPerspective
 // ---------------------------------------------------------------------------
@@ -1448,6 +1518,7 @@ int main() {
 
     // Geometric transformations
     total_errors += test_vxuWarpAffine(context);
+    total_errors += test_vxuWarp_bilinear_constant_edges(context);
     total_errors += test_vxuWarpPerspective(context);
 
     // Feature detection

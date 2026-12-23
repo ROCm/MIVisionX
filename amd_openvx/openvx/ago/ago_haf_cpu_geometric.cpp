@@ -2108,6 +2108,50 @@ int HafCpu_WarpAffine_U8_U8_Bilinear
 
 // the implementation currently uses floating point.
 // TODO:: used fixed point for bilinear interpolation. We can do 8 pixels in the innel loop.
+// Reads the 2x2 neighbourhood (x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1) of four bilinear samples whose integer
+// positions (floor) are in xi and yi. A pixel outside the w x h image is not read: it becomes the border value.
+static inline void agoLoadBilinearTaps2x2(const vx_uint8 * pSrc, vx_uint32 stride, int w, int h, __m128i xi, __m128i yi,
+	__m128i border, __m128i & p0, __m128i & p1, __m128i & p2, __m128i & p3)
+{
+	int xs[4], ys[4];
+	_mm_storeu_si128((__m128i *)xs, xi);
+	_mm_storeu_si128((__m128i *)ys, yi);
+	// all four samples inside, with the 4 bytes read from each of the two rows also inside the image: 4-byte loads
+	__m128i in = _mm_and_si128(_mm_cmpgt_epi32(xi, _mm_set1_epi32(-1)), _mm_cmpgt_epi32(_mm_set1_epi32(w - 3), xi));
+	in = _mm_and_si128(in, _mm_and_si128(_mm_cmpgt_epi32(yi, _mm_set1_epi32(-1)), _mm_cmpgt_epi32(_mm_set1_epi32(h - 1), yi)));
+	if (_mm_movemask_epi8(in) == 0xFFFF) {
+		unsigned int u0[4], u1[4];
+		for (int k = 0; k < 4; k++) {
+			const vx_uint8 * s = pSrc + (size_t)ys[k] * stride + xs[k];
+			memcpy(&u0[k], s, 4);
+			memcpy(&u1[k], s + stride, 4);
+		}
+		const __m128i mask = _mm_set1_epi32(0xFF);
+		const __m128i r0 = _mm_loadu_si128((const __m128i *)u0), r1 = _mm_loadu_si128((const __m128i *)u1);
+		p0 = _mm_and_si128(r0, mask);
+		p1 = _mm_and_si128(_mm_srli_epi32(r0, 8), mask);
+		p2 = _mm_and_si128(r1, mask);
+		p3 = _mm_and_si128(_mm_srli_epi32(r1, 8), mask);
+		return;
+	}
+	int t0[4], t1[4], t2[4], t3[4];
+	const int b = _mm_cvtsi128_si32(border);
+	for (int k = 0; k < 4; k++) {
+		const bool x0 = (unsigned int)xs[k] < (unsigned int)w, x1 = (unsigned int)(xs[k] + 1) < (unsigned int)w;
+		const bool y0 = (unsigned int)ys[k] < (unsigned int)h, y1 = (unsigned int)(ys[k] + 1) < (unsigned int)h;
+		const vx_uint8 * row0 = y0 ? pSrc + (size_t)ys[k] * stride : pSrc;
+		const vx_uint8 * row1 = y1 ? pSrc + (size_t)(ys[k] + 1) * stride : pSrc;
+		t0[k] = (x0 && y0) ? row0[xs[k]] : b;
+		t1[k] = (x1 && y0) ? row0[xs[k] + 1] : b;
+		t2[k] = (x0 && y1) ? row1[xs[k]] : b;
+		t3[k] = (x1 && y1) ? row1[xs[k] + 1] : b;
+	}
+	p0 = _mm_loadu_si128((const __m128i *)t0);
+	p1 = _mm_loadu_si128((const __m128i *)t1);
+	p2 = _mm_loadu_si128((const __m128i *)t2);
+	p3 = _mm_loadu_si128((const __m128i *)t3);
+}
+
 int HafCpu_WarpAffine_U8_U8_Bilinear_Constant
 (
 vx_uint32             dstWidth,
@@ -2157,19 +2201,20 @@ vx_uint8			* pLocalData
 		r00_x[x] = r00 * x;
 		r10_x[x] = r10 * x;
 	}
-	bool bBoder = (const1 < 0) | (const2 < 0) | (const1 >= srcWidth) | (const2 >= srcHeight);
+	// the no-border path below reads 4 bytes from the sample's row and from the row under it, so it is only used when all of that stays inside the image
+	bool bBoder = (const1 < 0) | (const2 < 0) | (const1 >= (float)srcWidth - 3.0f) | (const2 >= (float)srcHeight - 1.0f);
 	// check for (dstWidth, 0)
 	float x1 = (r00*dstWidth + const1);
 	float y1 = (r10*dstWidth + const2);
-	bBoder |= (x1 < 0) | (y1 < 0) | (x1 >= srcWidth) | (y1 >= srcHeight);
+	bBoder |= (x1 < 0) | (y1 < 0) | (x1 >= (float)srcWidth - 3.0f) | (y1 >= (float)srcHeight - 1.0f);
 	// check for (0, dstHeight)
 	x1 = (r01*dstHeight + const1);
 	y1 = (r11*dstHeight + const2);
-	bBoder |= (x1 < 0) | (y1 < 0) | (x1 >= srcWidth) | (y1 >= srcHeight);
+	bBoder |= (x1 < 0) | (y1 < 0) | (x1 >= (float)srcWidth - 3.0f) | (y1 >= (float)srcHeight - 1.0f);
 	// check for (dstWidth, dstHeight)
 	x1 = (r00*dstWidth + r01*dstHeight + const1);
 	y1 = (r10*dstWidth + r11*dstHeight + const2);
-	bBoder |= (x1 < 0) | (y1 < 0) | (x1 >= srcWidth) | (y1 >= srcHeight);
+	bBoder |= (x1 < 0) | (y1 < 0) | (x1 >= (float)srcWidth - 3.0f) | (y1 >= (float)srcHeight - 1.0f);
 
 	y = 0;
 	if (bBoder){
@@ -2211,41 +2256,13 @@ vx_uint8			* pLocalData
 					xFraction = _mm_sub_ps(xmap, xFraction);
 					yFraction = _mm_sub_ps(ymap, yFraction);
 					
-					yint.i = _mm_mullo_epi32(yint.i, src_s);
-					yint.i = _mm_add_epi32(yint.i, xint.i);
 					//(1-xFraction)
 					//(1-yFraction)
 					one_minus_xFraction = _mm_sub_ps(oneFloat, xFraction);
 					one_minus_yFraction = _mm_sub_ps(oneFloat, yFraction);
-					yint.i = _mm_min_epi32(yint.i, srcb);
-					yint.i = _mm_max_epi32(yint.i, zeromask);
 
-					// read pixels from src and re-arrange
-					psrc = pSrcImage + yint.s32[0];
-					M128I(p0).m128i_u32[0] = ((unsigned int *)psrc)[0];
-					M128I(p2).m128i_u32[0] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
-
-					psrc = pSrcImage + yint.s32[1];
-					M128I(p0).m128i_u32[1] = ((unsigned int *)psrc)[0];
-					M128I(p2).m128i_u32[1] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
-
-					psrc = pSrcImage + yint.s32[2];
-					M128I(p0).m128i_u32[2] = ((unsigned int *)psrc)[0];
-					M128I(p2).m128i_u32[2] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
-
-					psrc = pSrcImage + yint.s32[3];
-					M128I(p0).m128i_u32[3] = ((unsigned int *)psrc)[0];
-					M128I(p2).m128i_u32[3] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
-
-					// get p0, p1, p2, p3 by masking and shifting
-					p1 = p0;
-					p0 = _mm_and_si128(p0, p0mask);
-					p1 = _mm_srli_epi32(p1, 8);
-					p3 = p2;
-					p2 = _mm_and_si128(p2, p0mask);
-					p3 = _mm_srli_epi32(p3, 8);
-					p1 = _mm_and_si128(p1, p0mask);
-					p3 = _mm_and_si128(p3, p0mask);
+					// read the 2x2 neighbourhood; a pixel outside the image is not read and is the border value
+					agoLoadBilinearTaps2x2(pSrcImage, srcImageStrideInBytes, (int)srcWidth, (int)srcHeight, xint.i, yint.i, pborder, p0, p1, p2, p3);
 
 					p0_f = _mm_cvtepi32_ps(p0);
 					p1_f = _mm_cvtepi32_ps(p1);
@@ -2688,14 +2705,6 @@ vx_uint8				 * pLocalData
 				xint.i = _mm_sub_epi32(xint.i, _mm_srli_epi32(xmask.i, 31));
 				yint.i = _mm_cvttps_epi32(ymap);
 				yint.i = _mm_sub_epi32(yint.i, _mm_srli_epi32(ymask.i, 31));
-				mask = _mm_cmplt_epi32(xint.i, srcbx);
-				mask = _mm_andnot_si128(_mm_cmplt_epi32(xint.i, zeromask), mask);
-				mask = _mm_and_si128(mask, _mm_cmplt_epi32(yint.i, srcby));
-				mask = _mm_andnot_si128(_mm_cmplt_epi32(yint.i, zeromask), mask);
-				mask1 = _mm_cmplt_epi32(xint.i, srcbx1);	// xmap+1 < srcWidth;
-				mask1 = _mm_andnot_si128(_mm_cmplt_epi32(xint.i, negone), mask1);
-				mask1 = _mm_and_si128(mask1, _mm_cmplt_epi32(yint.i, srcby1));
-				mask1 = _mm_andnot_si128(_mm_cmplt_epi32(yint.i, negone), mask1);
 
 				//xFraction = xmap-xint;
 				//yFraction = ymap-yint;
@@ -2704,52 +2713,13 @@ vx_uint8				 * pLocalData
 				xFraction = _mm_sub_ps(xmap, xFraction);
 				yFraction = _mm_sub_ps(ymap, yFraction);
 
-				// clip for boundary
-				yint.i = _mm_mullo_epi32(yint.i, src_s);
-				yint.i = _mm_add_epi32(yint.i, xint.i);
 				//(1-xFraction)
 				//(1-yFraction)
 				one_minus_xFraction = _mm_sub_ps(oneFloat, xFraction);
 				one_minus_yFraction = _mm_sub_ps(oneFloat, yFraction);
-				yint.i = _mm_min_epi32(yint.i, srcb);
-				yint.i = _mm_max_epi32(yint.i, zeromask);
 
-				// read pixels from src and re-arrange
-				psrc = pSrcImage + yint.s32[0];
-				M128I(p0).m128i_u32[0] = ((unsigned int *)psrc)[0];
-				M128I(p2).m128i_u32[0] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
-
-				psrc = pSrcImage + yint.s32[1];
-				M128I(p0).m128i_u32[1] = ((unsigned int *)psrc)[0];
-				M128I(p2).m128i_u32[1] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
-
-				psrc = pSrcImage + yint.s32[2];
-				M128I(p0).m128i_u32[2] = ((unsigned int *)psrc)[0];
-				M128I(p2).m128i_u32[2] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
-
-				psrc = pSrcImage + yint.s32[3];
-				M128I(p0).m128i_u32[3] = ((unsigned int *)psrc)[0];
-				M128I(p2).m128i_u32[3] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
-
-				// get p0, p1, p2, p3 by masking and shifting
-				p1 = p0;
-				p0 = _mm_and_si128(p0, p0mask);
-				p1 = _mm_srli_epi32(p1, 8);
-				p3 = p2;
-				p2 = _mm_and_si128(p2, p0mask);
-				p3 = _mm_srli_epi32(p3, 8);
-				p1 = _mm_and_si128(p1, p0mask);
-				p3 = _mm_and_si128(p3, p0mask);
-				// mask p0, p2 with border
-				p0 = _mm_and_si128(p0, mask);
-				p0 = _mm_or_si128(p0, _mm_andnot_si128(mask, pborder));			// combined result
-				p2 = _mm_and_si128(p2, mask);
-				p2 = _mm_or_si128(p2, _mm_andnot_si128(mask, pborder));			// combined result
-				// mask p1 and p3 with border
-				p1 = _mm_and_si128(p1, mask1);
-				p1 = _mm_or_si128(p1, _mm_andnot_si128(mask1, pborder));			// combined result
-				p3 = _mm_and_si128(p3, mask1);
-				p3 = _mm_or_si128(p3, _mm_andnot_si128(mask1, pborder));			// combined result
+				// read the 2x2 neighbourhood; a pixel outside the image is not read and is the border value
+				agoLoadBilinearTaps2x2(pSrcImage, srcImageStrideInBytes, (int)srcWidth, (int)srcHeight, xint.i, yint.i, pborder, p0, p1, p2, p3);
 
 				p0_f = _mm_cvtepi32_ps(p0);
 				p1_f = _mm_cvtepi32_ps(p1);

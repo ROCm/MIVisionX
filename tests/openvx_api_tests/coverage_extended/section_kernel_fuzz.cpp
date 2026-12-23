@@ -58,6 +58,8 @@ const int kMaxKernels = 1024;
 struct KernelResult {
     char name[VX_MAX_KERNEL_NAME];
     int tried, verified, processed, process_failed, crashed;
+    int known_process_failed;      // the part of process_failed that kKnownProcessFailures expects
+    char pfail_desc[256];          // first processing failure that is not expected
 };
 struct Shared {
     int nk;
@@ -526,7 +528,8 @@ struct KnownBug { const char *kernel, *config, *what; bool (*match)(const std::s
 // and when both inputs are the same image (the second vxMapImagePatch of the same image fails and the kernel
 // ignores the failure). desc: "<kernel> | tag tag ...", image tags are "img:<fmt>:<variant>".
 // the two inputs are parameters in0 and in1; describe() gives "<kernel> | <tag of param 0> <tag of param 1> ..."
-bool weightedAverageBadInputsAt(const std::string &d, size_t in0, size_t in1)
+// parameter tags of a description, by parameter index ("[no-divide]" is not a parameter)
+std::vector<std::string> descTags(const std::string &d)
 {
     std::vector<std::string> tags;
     size_t bar = d.find(" |");
@@ -534,9 +537,14 @@ bool weightedAverageBadInputsAt(const std::string &d, size_t in0, size_t in1)
         while (p < d.size() && d[p] == ' ') p++;
         size_t e = d.find(' ', p);
         if (e == std::string::npos) e = d.size();
-        if (e > p) tags.push_back(d.substr(p, e - p));
+        if (e > p && d[p] != '[') tags.push_back(d.substr(p, e - p));
         p = e;
     }
+    return tags;
+}
+bool weightedAverageBadInputsAt(const std::string &d, size_t in0, size_t in1)
+{
+    std::vector<std::string> tags = descTags(d);
     if (tags.size() <= std::max(in0, in1)) return false;
     const std::string &a = tags[in0], &b = tags[in1];
     if (a.rfind("img:", 0) != 0 || b.rfind("img:", 0) != 0) return false;   // virtual / null: nothing to compare
@@ -595,6 +603,33 @@ const KnownBug kKnownBugs[] = {
     { "SuppThreshold_U8XY", "ago:cs_", "heap overflow: the canny stack capacity is not checked (HafCpu_CannySobelSuppThreshold_U8XY_* and HafCpu_CannySuppThreshold_U8XY_*, ago_haf_cpu_canny.cpp:559); skipped when the stack is smaller than the image", cannyStackTooSmall },
     { "Not_U1_U1", "img:U001", "heap overflow: HafCpu_Not_U1_U1 stores 2 bytes per 2 pixels, i.e. width bytes into a width/8-byte row" },
 };
+// configurations that verify but for which vxProcessGraph returns an error (the library reports it; nothing crashes).
+// Any other processing failure is a test failure.
+bool paramIsNot(const std::string &d, size_t i, const char *prefix)
+{
+    std::vector<std::string> tags = descTags(d);
+    return i < tags.size() && tags[i].rfind(prefix, 0) != 0;
+}
+// non_linear_filter: (function, input, mask, output); the mask is parameter 2
+bool nonLinearMaskNotU8(const std::string &d) { return paramIsNot(d, 2, "mat:U8:"); }
+// LinearFilter_ANY_ANY: (output, input, matrix); only U8 -> U8 and U8 -> S16 are executed on the CPU
+bool linearFilterNotImplemented(const std::string &d)
+{
+    return paramIsNot(d, 1, "img:U008:") || (paramIsNot(d, 0, "img:U008:") && paramIsNot(d, 0, "img:S016:") && paramIsNot(d, 0, "virtual"));
+}
+const KnownBug kKnownProcessFailures[] = {
+    { "org.khronos.openvx.non_linear_filter", "", "the validator accepts a mask matrix that is not VX_TYPE_UINT8; HafCpu_NonLinearFilter_DATA_DATADATA rejects it at execution", nonLinearMaskNotU8 },
+    { "com.amd.openvx.NonLinearFilter_DATA_DATA_DATA", "", "registered parameter types (image, matrix, image, scalar) do not match what the kernel reads (image, scalar, image, matrix); only the divide of non_linear_filter, which passes the latter order, works" },
+    { "com.amd.openvx.LinearFilter_ANY_ANY", "", "CPU execution is implemented for U8 -> U8 and U8 -> S16 only (\"TBD: not implemented yet\")", linearFilterNotImplemented },
+    { "com.amd.openvx.CannySobelSuppThreshold_U8XY_U8_5x5_", "", "no CPU implementation (HafCpu stub returns AGO_ERROR_HAFCPU_NOT_IMPLEMENTED)" },
+    { "com.amd.openvx.CannySobelSuppThreshold_U8XY_U8_7x7_", "", "no CPU implementation (HafCpu stub returns AGO_ERROR_HAFCPU_NOT_IMPLEMENTED)" },
+};
+const KnownBug *knownProcessFailure(const std::string &kname, const std::string &desc)
+{
+    for (const KnownBug &b : kKnownProcessFailures)
+        if (kname.rfind(b.kernel, 0) == 0 && (!b.match || b.match(desc))) return &b;
+    return nullptr;
+}
 bool g_strict = false;
 const KnownBug *knownBug(const std::string &kname, const std::string &desc)
 {
@@ -638,7 +673,12 @@ void fuzzKernel(vx_context ctx, const Pool &P, int kidx, int budget)
         R.tried++;
         if (r == EVAL_PROCESSED || r == EVAL_PROCESS_FAILED) R.verified++;
         if (r == EVAL_PROCESSED && process) R.processed++;
-        if (r == EVAL_PROCESS_FAILED) R.process_failed++;
+        if (r == EVAL_PROCESS_FAILED) {
+            R.process_failed++;
+            if (knownProcessFailure(kname, d)) R.known_process_failed++;
+            else if (!R.pfail_desc[0]) snprintf(R.pfail_desc, sizeof(R.pfail_desc), "%s", d.c_str());
+            if (g_trace) { printf("TRACE #%d.%d process failed\n", kidx, a); fflush(stdout); }
+        }
         return r;
     };
 
@@ -713,7 +753,7 @@ void sigalrmHandler(int)
 // child: fuzz kernels [begin, end)
 void childFuzz(int begin, int end, int budget)
 {
-    signal(SIGALRM, sigalrmHandler);
+    ceInstallHandler(SIGALRM, sigalrmHandler);
     alarm(900);
     vx_context ctx = ceCreateContext();
     {
@@ -783,7 +823,7 @@ void section_kernel_fuzz()
         g_sh->k[k].crashed++;
         g_skip.insert({ k, a });                // rerun the chunk without that configuration
         // results of the crashed child for this chunk are recounted by the rerun
-        for (int i = pos; i < end; i++) { KernelResult &R = g_sh->k[i]; R.tried = R.verified = R.processed = R.process_failed = 0; }
+        for (int i = pos; i < end; i++) { KernelResult &R = g_sh->k[i]; R.tried = R.verified = R.processed = R.process_failed = R.known_process_failed = 0; R.pfail_desc[0] = 0; }
     }
 
     int never = 0, verified = 0, tried = 0, processed = 0;
@@ -796,13 +836,24 @@ void section_kernel_fuzz()
            g_sh->nk, verified, never, tried, processed);
     printf("  configurations skipped because of known library bugs: %d (CE_FUZZ_STRICT=1 runs them)\n", g_sh->known_skipped);
     if (!g_strict) for (const KnownBug &b : kKnownBugs) printf("    known bug: %s with %s: %s\n", b.kernel, b.config, b.what);
+    for (const KnownBug &b : kKnownProcessFailures) printf("    known processing failure: %s: %s\n", b.kernel, b.what);
     bool list = getenv("CE_FUZZ_LIST") && atoi(getenv("CE_FUZZ_LIST")) > 0;
+    int pfail_kernels = 0;
     for (int i = 0; i < g_sh->nk; i++) {
         KernelResult &R = g_sh->k[i];
+        bool unexpected = R.process_failed > R.known_process_failed;
         if (list || !R.verified || R.process_failed)
-            printf("  %-6s %-70s tried %4d verified %4d processed %4d process-failed %3d crashed %d\n",
-                   !R.verified ? "NEVER" : R.process_failed ? "PFAIL" : "ok", R.name, R.tried, R.verified, R.processed, R.process_failed, R.crashed);
+            printf("  %-6s %-70s tried %4d verified %4d processed %4d process-failed %3d (known %3d) crashed %d\n",
+                   !R.verified ? "NEVER" : unexpected ? "PFAIL" : R.process_failed ? "KNOWN" : "ok", R.name,
+                   R.tried, R.verified, R.processed, R.process_failed, R.known_process_failed, R.crashed);
+        // a configuration that verifies must also process, unless kKnownProcessFailures lists it
+        if (unexpected) {
+            pfail_kernels++;
+            CHECK(false, "vxProcessGraph failed for %d configuration(s) of %s, e.g. %s",
+                  R.process_failed - R.known_process_failed, R.name, R.pfail_desc);
+        }
     }
+    if (!pfail_kernels) CHECK(true, "every verified configuration processed or is a known processing failure");
     fflush(stdout);
     munmap(g_sh, sizeof(Shared));
     g_sh = nullptr;

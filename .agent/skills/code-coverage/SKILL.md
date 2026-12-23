@@ -146,7 +146,7 @@ What each step does and why:
   `#REPORT: ... ALL 17420 8509 7644 7644 7644 0`.
 - Step 3: `ctest -N` says `Total Tests: 69` (67 with `CTEST_ARGS="-E openvx_coverage_extended"`) and cmake prints
   `MIVISIONX_BACKEND: HIP`; both passes end `100% tests passed`.
-- Step 3b: `PASSED: 11097 checks passed, 0 failed` (CPU) and `PASSED: 12620 checks passed, 0 failed` (GPU), every section `PASS`.
+- Step 3b: `PASSED: 11099 checks passed, 0 failed` (CPU) and `PASSED: 12622 checks passed, 0 failed` (GPU), every section `PASS`.
 - Step 4: `cts_plus_ctest` profraw count is in the thousands (ctest launches `runvx` many times); that is normal.
 
 ## Reproducibility notes
@@ -282,6 +282,10 @@ Lessons:
   use aligned SSE loads/stores on user memory, bilinear constant-border warps read outside the image, HIP convolve drops
   pixels of host-handle inputs); `CE_UNALIGNED_STRICT=1` turns them into failures. `internal_kernels` prints a `KNOWN` line
   for #1945, and `kernel_fuzz` skips the WeightedAverage inputs that crash (#1944).
+- `kernel_fuzz` fails when a configuration verifies but `vxProcessGraph` returns an error, except the ones listed in
+  `kKnownProcessFailures` (printed as `known processing failure` and `KNOWN` rows): non_linear_filter with a non-U8 mask,
+  NonLinearFilter_DATA_DATA_DATA (registered parameter order differs from the order it reads), LinearFilter_ANY_ANY
+  formats without a CPU path, and the CPU-stub Canny 5x5/7x7 kernels. `CE_FUZZ_TRACE=1` prints every attempt.
 
 ## Outputs
 

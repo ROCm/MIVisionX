@@ -82,3 +82,6 @@ std::string ceTempPath(const char *tag);                    // path in a private
 int ceCreateFile(const std::string &path);                   // open for writing, owner-only (0600)
 bool ceWriteFile(const std::string &path, const char *text); // write text to an owner-only file
 std::string ceCaptureStdout(void (*fn)(void *), void *arg);
+// install a crash/timeout handler that can be re-entered (SA_NODEFER): signal() blocks the signal while its handler
+// runs, so a watchdog alarm could not interrupt a handler that hangs in exit()
+void ceInstallHandler(int sig, void (*handler)(int));

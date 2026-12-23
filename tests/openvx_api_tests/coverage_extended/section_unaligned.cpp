@@ -599,7 +599,7 @@ Teardown runCase(const Case &c, Res res[kVariants])
         if (pid == 0) {
             close(fds[0]);
             // a crash leaves through exit() so the coverage profile of the child is still written
-            for (int sig : { SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGALRM }) signal(sig, onCrash);
+            for (int sig : { SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGALRM }) ceInstallHandler(sig, onCrash);
             alarm(120);
             runChild(c, fds[1], start);
             close(fds[1]);

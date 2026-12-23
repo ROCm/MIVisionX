@@ -10,6 +10,8 @@ UNREACHABLE lists functions that no input can reach in a HIP-backend build of li
 In addition, a static function defined in a header gets its own copy (and its own coverage record)
 in every translation unit that includes the header; a copy in a TU whose source never mentions the
 function can never run. SRC_ROOT (the MIVisionX checkout) is searched for the TU sources to detect those.
+An internal function with no caller anywhere in SRC_ROOT (and no kernel-table entry) is excluded too; a function
+declared in a public header (any include/ directory) is not, since applications can call it.
 
 Prints raw line/function coverage, then the same numbers with the unreachable code removed from
 the denominators, and optionally every uncovered function.
@@ -169,11 +171,21 @@ def main():
 
     # all library sources (.cpp and .h), for the "never referenced" check
     all_text = []
+    public_text = []    # installed headers (amd_openvx/openvx/include/...): what applications can call
     for root, _, files in os.walk(src_root):
+        public = 'include' in os.path.relpath(root, src_root).split(os.sep)
         for f in files:
             if f.endswith(('.cpp', '.c', '.h', '.hpp')):
-                all_text.append(open(os.path.join(root, f), errors='replace').read())
+                text = open(os.path.join(root, f), errors='replace').read()
+                all_text.append(text)
+                if public:
+                    public_text.append(text)
     ref_cache = {}
+
+    def is_public(plain):
+        # an API declared in a public header stays callable by applications even with no caller in the tree
+        pat = re.compile(r'\b' + re.escape(plain) + r'\s*\(')
+        return any(pat.search(t) for t in public_text)
 
     def is_referenced(plain):
         # a use is any mention that is not the definition or a declaration: definitions/declarations start a line
@@ -224,8 +236,8 @@ def main():
                 break
         if reason is None and f['count'] == 0 and file0.endswith('.h') and tu and not tu_mentions(tu, plain_short):
             reason = 'static header function copy in a translation unit that never calls it'
-        if reason is None and f['count'] == 0 and plain_short and not is_referenced(plain_short):
-            reason = 'never referenced (no call, not in a kernel table)'
+        if reason is None and f['count'] == 0 and plain_short and not is_referenced(plain_short) and not is_public(plain_short):
+            reason = 'never referenced (internal: no call, not in a kernel table, not declared in a public header)'
         if f['count'] == 0:
             uncovered.append((len(missed), (tu + ':' if tu else '') + plain[:90], os.path.basename(file0), reason or ''))
         if reason:

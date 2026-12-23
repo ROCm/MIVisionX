@@ -30,6 +30,9 @@ THE SOFTWARE.
 //    callback and an output with VX_IMAGE_ATTRIBUTE_AMD_ENABLE_USER_BUFFER_GPU).
 #include "coverage_extended.h"
 #include <VX/vx_khr_pipelining.h>
+#if CE_HAVE_HIP
+#include <hip/hip_runtime_api.h>
+#endif
 
 namespace {
 
@@ -395,7 +398,25 @@ vx_status VX_CALLBACK codegen(vx_node, const vx_reference[], vx_uint32, bool, ch
 }
 vx_status VX_CALLBACK globalWorkUpdate(vx_node, const vx_reference[], vx_uint32, vx_uint32, vx_size[], const vx_size[]) { return VX_SUCCESS; }
 int g_gpu_buffer_updates = 0;
-vx_status VX_CALLBACK gpuBufferUpdate(vx_node, const vx_reference[], vx_uint32) { g_gpu_buffer_updates++; return VX_SUCCESS; }
+#if CE_HAVE_HIP
+void *g_gpu_update_buffer = nullptr;   // device storage handed out by gpuBufferUpdate (freed by the test)
+#endif
+// GPU-buffer-update callback: called before a GPU node reads the virtual input (parameter 0) that the kernel owns;
+// it must give that image its device memory (the library fails the input sync if hip_memory is still null)
+vx_status VX_CALLBACK gpuBufferUpdate(vx_node, const vx_reference params[], vx_uint32 num)
+{
+    g_gpu_buffer_updates++;
+#if CE_HAVE_HIP
+    if (params && num > 0 && params[0]) {
+        vx_uint32 w = 0, h = 0;
+        vxQueryImage((vx_image)params[0], VX_IMAGE_WIDTH, &w, sizeof(w));
+        vxQueryImage((vx_image)params[0], VX_IMAGE_HEIGHT, &h, sizeof(h));
+        if (!g_gpu_update_buffer && hipMalloc(&g_gpu_update_buffer, (size_t)w * h) != hipSuccess) return VX_ERROR_NO_MEMORY;
+        return vxSetImageAttribute((vx_image)params[0], VX_IMAGE_ATTRIBUTE_AMD_HIP_BUFFER, &g_gpu_update_buffer, sizeof(g_gpu_update_buffer));
+    }
+#endif
+    return VX_SUCCESS;
+}
 vx_status VX_CALLBACK validateCopy(vx_node, const vx_reference params[], vx_uint32, vx_meta_format metas[])
 {
     return vxSetMetaFormatFromReference(metas[1], params[0]);
@@ -622,7 +643,15 @@ void testGpuUserKernel(vx_context ctx)
         AgoKernelGpuBufferUpdateInfo info = { gpuBufferUpdate, 0 };
         vx_status s = vxSetKernelAttribute(k, VX_KERNEL_ATTRIBUTE_AMD_GPU_BUFFER_UPDATE_CALLBACK, &info, sizeof(info));
         CHECK_OK(vxFinalizeKernel(k));
-        if (s == VX_SUCCESS) {   // HIP/OpenCL builds only
+        // HIP-backend libraries with the HIP runtime available to this test only: the callback hands out HIP memory,
+        // and an OpenCL GPU node would also need an OpenCL codegen callback (the attribute itself is accepted by HIP
+        // and OpenCL builds, which the vxSetKernelAttribute/vxFinalizeKernel calls above cover)
+#if CE_HAVE_HIP
+        const bool hipStorage = true;
+#else
+        const bool hipStorage = false;
+#endif
+        if (s == VX_SUCCESS && CE_OPENVX_HIP && hipStorage) {
             for (int virt = 0; virt < 2; virt++) {
                 vx_graph g = vxCreateGraph(ctx);
                 vx_image in = vxCreateImage(ctx, 64, 48, VX_DF_IMAGE_U8), out = vxCreateImage(ctx, 64, 48, VX_DF_IMAGE_U8);
@@ -636,11 +665,17 @@ void testGpuUserKernel(vx_context ctx)
                 vxNotNode(g, v1, out);
                 vx_status vs = vxVerifyGraph(g);
                 // a non-virtual input is rejected by design ("needs virtual image with single-plane")
-                if (virt) { CHECK(vs == VX_SUCCESS, "GPU-buffer-update kernel verify -> %d", (int)vs); if (vs == VX_SUCCESS) vxProcessGraph(g); }
+                if (virt) {
+                    CHECK(vs == VX_SUCCESS, "GPU-buffer-update kernel verify -> %d", (int)vs);
+                    if (vs == VX_SUCCESS) CHECK_OK(vxProcessGraph(g));
+                }
                 else CHECK(vs != VX_SUCCESS, "GPU-buffer-update kernel with a non-virtual input unexpectedly verified");
                 vxReleaseNode(&n); vxReleaseImage(&in); vxReleaseImage(&out); vxReleaseImage(&v0); vxReleaseImage(&v1); vxReleaseGraph(&g);
             }
         }
+#if CE_HAVE_HIP
+        if (g_gpu_update_buffer) { hipFree(g_gpu_update_buffer); g_gpu_update_buffer = nullptr; }
+#endif
         vxRemoveKernel(k);
     }
 }

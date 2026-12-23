@@ -26,6 +26,7 @@ THE SOFTWARE.
 // Honors AGO_DEFAULT_TARGET (CPU/GPU) like every other OpenVX program.
 #include "coverage_extended.h"
 #include <fcntl.h>
+#include <signal.h>
 #include <unistd.h>
 
 int g_pass = 0, g_fail = 0;
@@ -78,6 +79,16 @@ bool ceWriteFile(const std::string &path, const char *text)
     size_t len = strlen(text);
     bool ok = write(fd, text, len) == (ssize_t)len;
     return (close(fd) == 0) && ok;
+}
+
+void ceInstallHandler(int sig, void (*handler)(int))
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_NODEFER;
+    sigaction(sig, &sa, nullptr);
 }
 
 // run fn(arg) with stdout redirected to a temporary file and return what it printed

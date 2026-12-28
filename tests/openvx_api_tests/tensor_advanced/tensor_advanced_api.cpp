@@ -542,34 +542,37 @@ static int test_CopyTensorPatchStrided(vx_context context)
     free(read_compact);
 
     // --- Sub-region read (non-singleCopy path because start != 0) ---
-    // Read a sub-region: [0:2, 1:3, 0:4, 0:2]
-    // NOTE: vxCopyTensorPatch uses absolute indices for user buffer offsets,
-    // so the user buffer must use the same strides and be large enough to hold
-    // data at those absolute positions.
+    // Read a sub-region [0:2, 1:3, 0:4, 0:2] into a buffer that holds only the patch (2 x 2 x 4 x 2 elements),
+    // followed by guard elements that must stay untouched
     vx_size sub_start[4] = {0, 1, 0, 0};
     vx_size sub_end[4] = {2, 3, 4, 2};
-    // Use compact strides (same as tensor) so the user buffer layout matches
-    // the absolute index computation in vxCopyTensorPatch
-    float *sub_read = (float *)calloc(total, sizeof(float));
-    memset(sub_read, 0, total * sizeof(float));
-    CHECK_STATUS(vxCopyTensorPatch(tensor, 4, sub_start, sub_end, compact_strides,
+    vx_size sub_dims[4] = {2, 2, 4, 2};
+    vx_size sub_strides[4] = {sizeof(float), 2 * sizeof(float), 4 * sizeof(float), 16 * sizeof(float)};
+    const vx_size sub_total = 2 * 2 * 4 * 2, sub_guard = 16;
+    float *sub_read = (float *)malloc((sub_total + sub_guard) * sizeof(float));
+    for (vx_size i = 0; i < sub_total + sub_guard; i++) sub_read[i] = -1.0f;
+    CHECK_STATUS(vxCopyTensorPatch(tensor, 4, sub_start, sub_end, sub_strides,
                                     sub_read, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
     printf("STATUS: vxCopyTensorPatch READ (sub-region) - OK\n");
-    // Verify sub-region data: only elements within [sub_start, sub_end) should be copied
+    // Verify sub-region data: the patch element (p0, p1, p2, p3) is the tensor element at start + p
     {
         int mismatch = 0;
-        for (vx_size d3 = sub_start[3]; d3 < sub_end[3]; d3++) {
-            for (vx_size d2 = sub_start[2]; d2 < sub_end[2]; d2++) {
-                for (vx_size d1 = sub_start[1]; d1 < sub_end[1]; d1++) {
-                    for (vx_size d0 = sub_start[0]; d0 < sub_end[0]; d0++) {
-                        vx_size idx = d0 + d1 * dims[0] +
-                                      d2 * dims[0] * dims[1] +
-                                      d3 * dims[0] * dims[1] * dims[2];
-                        if (sub_read[idx] != write_data[idx]) mismatch++;
+        for (vx_size p3 = 0; p3 < sub_dims[3]; p3++) {
+            for (vx_size p2 = 0; p2 < sub_dims[2]; p2++) {
+                for (vx_size p1 = 0; p1 < sub_dims[1]; p1++) {
+                    for (vx_size p0 = 0; p0 < sub_dims[0]; p0++) {
+                        vx_size idx = (p0 + sub_start[0]) + (p1 + sub_start[1]) * dims[0] +
+                                      (p2 + sub_start[2]) * dims[0] * dims[1] +
+                                      (p3 + sub_start[3]) * dims[0] * dims[1] * dims[2];
+                        vx_size pidx = p0 + p1 * sub_dims[0] + p2 * sub_dims[0] * sub_dims[1] +
+                                       p3 * sub_dims[0] * sub_dims[1] * sub_dims[2];
+                        if (sub_read[pidx] != write_data[idx]) mismatch++;
                     }
                 }
             }
         }
+        for (vx_size i = sub_total; i < sub_total + sub_guard; i++)
+            if (sub_read[i] != -1.0f) mismatch++;
         printf("STATUS: Sub-region data verification: %s (%d mismatches)\n",
                mismatch == 0 ? "PASS" : "FAIL", mismatch);
         if (mismatch) errors++;
@@ -660,8 +663,7 @@ static int test_CopyTensorPatchStrided(vx_context context)
 // Test 10b: vxCopyTensorPatch row-by-row path for 4-D, 5-D and 6-D tensors
 // Regression test for the non-contiguous copy (padded user strides, partial
 // patches, tensor views): every dimension must be walked, and each row must
-// copy only the patch's [start[0], end[0]) elements. User buffer offsets are
-// absolute tensor indices (see the NOTE in test_CopyTensorPatchStrided).
+// copy only the patch's [start[0], end[0]) elements. A patch buffer holds only the patch.
 // ------------------------------------------------------------------
 static vx_size hr_index(const vx_size * idx, const vx_size * dims, vx_size n)
 {
@@ -685,6 +687,59 @@ static bool hr_inside(const vx_size * idx, const vx_size * start, const vx_size 
     for (vx_size d = 0; d < n; d++)
         if (idx[d] < start[d] || idx[d] >= end[d]) return false;
     return true;
+}
+
+// ------------------------------------------------------------------
+// vxCopyTensorPatch with a patch that does not start at 0 and a user buffer that holds exactly the patch
+// (8x8 U8 tensor, patch (2,2)-(6,6) = 16 bytes), inside a larger allocation whose guard bytes must stay intact
+// ------------------------------------------------------------------
+static int test_CopyTensorPatchExactBuffer(vx_context context)
+{
+    int errors = 0;
+    printf("\n=== Test: vxCopyTensorPatch with a patch-sized user buffer ===\n");
+    vx_size dims[4] = {8, 8, 1, 1};
+    vx_tensor tensor = vxCreateTensor(context, 4, dims, VX_TYPE_UINT8, 0);
+    CHECK_NULL(tensor, "vxCreateTensor 8x8");
+    if (!tensor) return errors;
+
+    vx_size full_stride[4] = {1, 8, 64, 64}, patch_stride[4] = {1, 4, 16, 16};
+    vx_size start[4] = {2, 2, 0, 0}, end[4] = {6, 6, 1, 1};
+    vx_uint8 image[64];
+    for (int i = 0; i < 64; i++) image[i] = (vx_uint8)(i + 1);
+    CHECK_STATUS(vxCopyTensorPatch(tensor, 4, NULL, NULL, full_stride, image, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+
+    const int guard = 24;
+    vx_uint8 mem[guard + 16 + guard];
+    int mismatch = 0;
+
+    // read: the buffer receives the 4x4 patch and nothing around it
+    memset(mem, 0xA5, sizeof(mem));
+    CHECK_STATUS(vxCopyTensorPatch(tensor, 4, start, end, patch_stride, mem + guard, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++)
+            if (mem[guard + y * 4 + x] != image[(y + 2) * 8 + (x + 2)]) mismatch++;
+    for (int i = 0; i < guard; i++)
+        if (mem[i] != 0xA5 || mem[guard + 16 + i] != 0xA5) mismatch++;
+    printf("STATUS: patch read: %s (%d mismatches)\n", mismatch ? "FAIL" : "PASS", mismatch);
+    if (mismatch) errors++;
+
+    // write: the patch buffer goes to (2,2)-(6,6), the rest of the tensor is unchanged
+    mismatch = 0;
+    for (int i = 0; i < 16; i++) mem[guard + i] = (vx_uint8)(200 + i);
+    CHECK_STATUS(vxCopyTensorPatch(tensor, 4, start, end, patch_stride, mem + guard, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+    vx_uint8 back[64];
+    CHECK_STATUS(vxCopyTensorPatch(tensor, 4, NULL, NULL, full_stride, back, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 8; x++) {
+            const bool in = x >= 2 && x < 6 && y >= 2 && y < 6;
+            const vx_uint8 expected = in ? (vx_uint8)(200 + (y - 2) * 4 + (x - 2)) : image[y * 8 + x];
+            if (back[y * 8 + x] != expected) mismatch++;
+        }
+    printf("STATUS: patch write: %s (%d mismatches)\n", mismatch ? "FAIL" : "PASS", mismatch);
+    if (mismatch) errors++;
+
+    CHECK_STATUS(vxReleaseTensor(&tensor));
+    return errors;
 }
 
 static int test_CopyTensorPatchHighRank(vx_context context, vx_size n)
@@ -765,39 +820,61 @@ static int test_CopyTensorPatchHighRank(vx_context context, vx_size n)
     end[0] = 2;
     start[n - 1] = 1;
 
-    // 3. patch write: only elements inside the patch change
+    // the patch buffers hold only the patch (pdims elements), followed by guard elements
+    vx_size pdims[6], pstr[6], ptot = 1;
+    for (vx_size d = 0; d < n; d++) {
+        pdims[d] = end[d] - start[d];
+        ptot *= pdims[d];
+        pstr[d] = (d == 0) ? sizeof(vx_int16) : pstr[d - 1] * pdims[d - 1];
+    }
+    vx_int16 * pbuf = (vx_int16 *)malloc((ptot + guard_elems) * sizeof(vx_int16));
+    if (!pbuf) {
+        printf("ERROR: allocation failed\n");
+        free(compact); free(padded); free(zeros);
+        vxReleaseTensor(&tensor);
+        return errors + 1;
+    }
+
+    // 3. patch write: element p of the patch buffer lands at start + p, everything else is unchanged
     {
         CHECK_STATUS(vxCopyTensorPatch(tensor, n, NULL, NULL, cstride, zeros, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
-        fill_guard(compact, total + guard_elems);
-        for (vx_size i = 0; i < total; i++) compact[i] = -1;
-        CHECK_STATUS(vxCopyTensorPatch(tensor, n, start, end, cstride, compact, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
+        fill_guard(pbuf, ptot + guard_elems);
+        for (vx_size i = 0; i < ptot; i++) pbuf[i] = value(i);
+        CHECK_STATUS(vxCopyTensorPatch(tensor, n, start, end, pstr, pbuf, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
         fill_guard(compact, total + guard_elems);
         CHECK_STATUS(vxCopyTensorPatch(tensor, n, NULL, NULL, cstride, compact, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
         int mismatch = 0;
         vx_size idx[6] = {0};
         do {
-            vx_int16 expected = hr_inside(idx, start, end, n) ? -1 : 0;
+            vx_int16 expected = 0;
+            if (hr_inside(idx, start, end, n)) {
+                vx_size rel[6];
+                for (vx_size d = 0; d < n; d++) rel[d] = idx[d] - start[d];
+                expected = value(hr_index(rel, pdims, n));
+            }
             if (compact[hr_index(idx, dims, n)] != expected) mismatch++;
         } while (hr_next(idx, dims, n));
-        report("dimension-0 patch write", mismatch);
+        for (vx_size i = ptot; i < ptot + guard_elems; i++) if (pbuf[i] != guard) mismatch++;
+        report("patch write", mismatch);
     }
 
-    // 4. patch read: only elements inside the patch are written to the user buffer
+    // 4. patch read: the user buffer receives exactly the patch, in patch order, and nothing after it
     {
         for (vx_size i = 0; i < total; i++) compact[i] = value(i);
         CHECK_STATUS(vxCopyTensorPatch(tensor, n, NULL, NULL, cstride, compact, VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST));
-        fill_guard(compact, total + guard_elems);
-        CHECK_STATUS(vxCopyTensorPatch(tensor, n, start, end, cstride, compact, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
+        fill_guard(pbuf, ptot + guard_elems);
+        CHECK_STATUS(vxCopyTensorPatch(tensor, n, start, end, pstr, pbuf, VX_READ_ONLY, VX_MEMORY_TYPE_HOST));
         int mismatch = 0;
-        vx_size idx[6] = {0};
+        vx_size rel[6] = {0};
         do {
-            vx_size i = hr_index(idx, dims, n);
-            vx_int16 expected = hr_inside(idx, start, end, n) ? value(i) : guard;
-            if (compact[i] != expected) mismatch++;
-        } while (hr_next(idx, dims, n));
-        for (vx_size i = total; i < total + guard_elems; i++) if (compact[i] != guard) mismatch++;
-        report("dimension-0 patch read", mismatch);
+            vx_size idx[6];
+            for (vx_size d = 0; d < n; d++) idx[d] = rel[d] + start[d];
+            if (pbuf[hr_index(rel, pdims, n)] != value(hr_index(idx, dims, n))) mismatch++;
+        } while (hr_next(rel, pdims, n));
+        for (vx_size i = ptot; i < ptot + guard_elems; i++) if (pbuf[i] != guard) mismatch++;
+        report("patch read", mismatch);
     }
+    free(pbuf);
     CHECK_STATUS(vxReleaseTensor(&tensor));
 
     // 5. view starting at dimension-0 index 1 of a larger master: writing the view sets exactly
@@ -1019,6 +1096,7 @@ int main()
     errors += test_ModuleHandle(context);
     errors += test_ModuleInternalData(context);
     errors += test_CopyTensorPatchStrided(context);
+    errors += test_CopyTensorPatchExactBuffer(context);
     for (vx_size n = 4; n <= 6; n++)
         errors += test_CopyTensorPatchHighRank(context, n);
     errors += test_QueryMetaFormatTensorDims(context);

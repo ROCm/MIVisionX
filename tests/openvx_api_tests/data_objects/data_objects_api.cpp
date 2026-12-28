@@ -310,6 +310,88 @@ static int test_image_roi_release_order(vx_context context) {
     return errors;
 }
 
+// An image ROI must lie inside its parent image: vxCreateImageFromROI returns NULL for an empty, reversed or
+// out-of-bounds rectangle, and creates the ROI (with the size of the rectangle) otherwise.
+static int test_image_roi_bounds(vx_context context) {
+    int errors = 0;
+    printf("\n=== Image ROI bounds ===\n");
+
+    struct RoiCase { const char *name; vx_rectangle_t rect; bool valid; };
+    const vx_uint32 W = 64, H = 48;
+    const RoiCase cases[] = {
+        {"inside",                 {8, 8, 40, 40},          true},
+        {"whole image",            {0, 0, W, H},            true},
+        {"last pixel",             {W - 2, H - 2, W, H},    true},
+        {"first row",              {0, 0, W, 2},            true},
+        {"empty in x",             {10, 10, 10, 20},        false},
+        {"empty in y",             {10, 10, 20, 10},        false},
+        {"empty at the origin",    {0, 0, 0, 0},            false},
+        {"reversed",               {40, 40, 8, 8},          false},
+        {"past the right edge",    {0, 0, W + 2, H},        false},
+        {"past the bottom edge",   {0, 0, W, H + 2},        false},
+        {"start past the image",   {W + 8, 0, W + 16, H},   false},
+        {"entirely outside",       {70, 70, 80, 80},        false},
+        {"end at the maximum",     {0, 0, 0xFFFFFFFFu, H},  false},
+    };
+    // U8 has one plane; NV12 has a subsampled second plane, which gets its own ROI children
+    const vx_df_image formats[] = {VX_DF_IMAGE_U8, VX_DF_IMAGE_NV12};
+    for (vx_df_image format : formats) {
+        vx_image parent = vxCreateImage(context, W, H, format);
+        CHECK_OBJ(parent);
+        for (const RoiCase &c : cases) {
+            vx_image roi = vxCreateImageFromROI(parent, &c.rect);
+            if (c.valid) {
+                CHECK_OBJ(roi);
+                vx_uint32 w = 0, h = 0;
+                CHECK_STATUS(vxQueryImage(roi, VX_IMAGE_WIDTH, &w, sizeof(w)));
+                CHECK_STATUS(vxQueryImage(roi, VX_IMAGE_HEIGHT, &h, sizeof(h)));
+                if (w != c.rect.end_x - c.rect.start_x || h != c.rect.end_y - c.rect.start_y) {
+                    printf("ERROR: ROI '%s' reports %ux%u\n", c.name, w, h);
+                    errors++;
+                }
+                if (roi) CHECK_STATUS(vxReleaseImage(&roi));
+            } else if (roi) {
+                printf("ERROR: ROI '%s' (%u,%u)-(%u,%u) of a %ux%u image was created\n", c.name,
+                       c.rect.start_x, c.rect.start_y, c.rect.end_x, c.rect.end_y, W, H);
+                errors++;
+                vxReleaseImage(&roi);
+            }
+        }
+        CHECK_STATUS(vxReleaseImage(&parent));
+    }
+
+    // an ROI of an ROI is checked against its immediate parent
+    vx_image parent = vxCreateImage(context, W, H, VX_DF_IMAGE_U8);
+    CHECK_OBJ(parent);
+    vx_rectangle_t outer_rect = {8, 8, 40, 40};            // 32x32
+    vx_image outer = vxCreateImageFromROI(parent, &outer_rect);
+    CHECK_OBJ(outer);
+    const RoiCase nested[] = {
+        {"nested inside",                 {4, 4, 20, 20},    true},
+        {"nested whole ROI",              {0, 0, 32, 32},    true},
+        {"nested past the ROI edge",      {0, 0, 40, 40},    false},   // inside the parent, outside the ROI
+        {"nested start past the ROI",     {32, 0, 40, 32},   false},
+        {"nested empty",                  {5, 5, 5, 9},      false},
+        {"nested reversed",               {20, 20, 4, 4},    false},
+    };
+    for (const RoiCase &c : nested) {
+        vx_image roi = vxCreateImageFromROI(outer, &c.rect);
+        if (c.valid) {
+            CHECK_OBJ(roi);
+            if (roi) CHECK_STATUS(vxReleaseImage(&roi));
+        } else if (roi) {
+            printf("ERROR: '%s' ROI was created\n", c.name);
+            errors++;
+            vxReleaseImage(&roi);
+        }
+    }
+    CHECK_STATUS(vxReleaseImage(&outer));
+    CHECK_STATUS(vxReleaseImage(&parent));
+
+    printf("Image ROI bounds: %s\n", errors ? "FAIL" : "PASS");
+    return errors;
+}
+
 static int test_array_api(vx_context context) {
     int errors = 0;
     printf("\n=== Array API ===\n");
@@ -910,6 +992,7 @@ int main() {
 
     errors += test_image_api(context);
     errors += test_image_roi_release_order(context);
+    errors += test_image_roi_bounds(context);
     errors += test_array_api(context);
     errors += test_scalar_api(context);
     errors += test_convolution_api(context);

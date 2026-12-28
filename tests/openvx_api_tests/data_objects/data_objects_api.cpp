@@ -195,14 +195,23 @@ static int test_image_api(vx_context context) {
 
     // Set image pixel values
     vx_image img2 = vxCreateImage(context, 160, 120, VX_DF_IMAGE_U8);
-    if (img2) {
+    CHECK_OBJ(img2);
+    if (vxGetStatus((vx_reference)img2) == VX_SUCCESS) {
+        vx_status null_fill_status = vxSetImagePixelValues(img2, nullptr);
+        if (null_fill_status != VX_ERROR_INVALID_PARAMETERS) {
+            printf("ERROR: vxSetImagePixelValues with null pixel value returned %d (expected %d)\n",
+                   null_fill_status, VX_ERROR_INVALID_PARAMETERS);
+            errors++;
+        }
+
         vx_pixel_value_t pv = {};
         pv.U8 = 200;
         vx_status pv_s = vxSetImagePixelValues(img2, &pv);
         if (pv_s == VX_SUCCESS) {
             printf("STATUS: vxSetImagePixelValues U8 - OK\n");
         } else {
-            printf("STATUS: vxSetImagePixelValues returned %d\n", pv_s);
+            printf("ERROR: vxSetImagePixelValues U8 returned %d\n", pv_s);
+            errors++;
         }
         CHECK_STATUS(vxReleaseImage(&img2));
     }

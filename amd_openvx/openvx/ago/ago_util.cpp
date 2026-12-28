@@ -1284,7 +1284,7 @@ int agoGetDataFromDescription(AgoContext * acontext, AgoGraph * agraph, AgoData 
             dataMaster = dataMaster->u.img.roiMasterImage;
         }
         if (!dataMaster || dataMaster->ref.type != VX_TYPE_IMAGE) {
-            agoAddLogEntry(&dataMaster->ref, VX_FAILURE, "ERROR: agoGetDataFromDescription: image-roi: master image is invalid: %s\n", master_name);
+            agoAddLogEntry(agraph ? &agraph->ref : &acontext->ref, VX_FAILURE, "ERROR: agoGetDataFromDescription: image-roi: master image is invalid: %s\n", master_name);
             return -1;
         }
         data->isVirtual = dataMaster->isVirtual;
@@ -1951,7 +1951,7 @@ int agoGetDataFromDescription(AgoContext * acontext, AgoGraph * agraph, AgoData 
             return -1;
         AgoData * dataMaster = agoFindDataByName(acontext, agraph, masterName);
         if (!dataMaster || dataMaster->ref.type != VX_TYPE_TENSOR) {
-            agoAddLogEntry(&dataMaster->ref, VX_FAILURE, "ERROR: agoGetDataFromDescription: tensor-from-roi: master tensor is invalid: %s\n", masterName);
+            agoAddLogEntry(agraph ? &agraph->ref : &acontext->ref, VX_FAILURE, "ERROR: agoGetDataFromDescription: tensor-from-roi: master tensor is invalid: %s\n", masterName);
             return -1;
         }
         if (*desc++ != ',') return -1;

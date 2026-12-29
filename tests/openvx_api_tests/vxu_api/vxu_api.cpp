@@ -960,6 +960,14 @@ static int test_vxuWarpPerspective_nearest_constant(vx_context context) {
     int errors = 0;
     printf("\n--- Test: vxuWarpPerspective nearest, constant border ---\n");
 
+    // main() runs the other tests with an undefined border: put it back whichever way this test returns
+    struct BorderRestore {
+        vx_context ctx;
+        ~BorderRestore() {
+            vx_border_t undefined = {VX_BORDER_UNDEFINED};
+            vxSetContextAttribute(ctx, VX_CONTEXT_IMMEDIATE_BORDER, &undefined, sizeof(undefined));
+        }
+    } restore_border = {context};
     vx_border_t border = {VX_BORDER_CONSTANT};
     border.constant_value.U8 = 77;
     CHECK_STATUS(vxSetContextAttribute(context, VX_CONTEXT_IMMEDIATE_BORDER, &border, sizeof(border)));

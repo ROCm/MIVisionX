@@ -1640,6 +1640,17 @@ vx_status agoVerifyNode(AgoNode * node)
                         return VX_ERROR_INVALID_TYPE;
                     }
                 }
+                else if (meta->data.ref.type == VX_TYPE_CONVOLUTION) {
+                    if (data->u.conv.columns != meta->data.u.conv.columns ||
+                        data->u.conv.rows != meta->data.u.conv.rows) {
+                        agoAddLogEntry(&kernel->ref, VX_ERROR_INVALID_DIMENSION, "ERROR: agoVerifyGraph: kernel %s: invalid convolution dimensions for argument#%d\n", kernel->name, arg);
+                        return VX_ERROR_INVALID_DIMENSION;
+                    }
+                    if (data->u.conv.shift != meta->data.u.conv.shift) {
+                        agoAddLogEntry(&kernel->ref, VX_ERROR_INVALID_VALUE, "ERROR: agoVerifyGraph: kernel %s: invalid convolution scale for argument#%d\n", kernel->name, arg);
+                        return VX_ERROR_INVALID_VALUE;
+                    }
+                }
                 else if (meta->data.ref.type == VX_TYPE_DISTRIBUTION) {
                     // nothing to do
                 }

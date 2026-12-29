@@ -934,6 +934,14 @@ static int test_vxuWarp_bilinear_constant_edges(vx_context context) {
 
     enum { W = 16, H = 4, STRIDE = 32 };
     alignas(64) static vx_uint8 mem[STRIDE * (H + 1)];
+    // main() runs the other tests with an undefined border: put it back whichever way this test returns
+    struct BorderRestore {
+        vx_context ctx;
+        ~BorderRestore() {
+            vx_border_t undefined = {VX_BORDER_UNDEFINED};
+            vxSetContextAttribute(ctx, VX_CONTEXT_IMMEDIATE_BORDER, &undefined, sizeof(undefined));
+        }
+    } restore_border = {context};
     vx_border_t border = {VX_BORDER_CONSTANT};
     border.constant_value.U8 = 0;
     CHECK_STATUS(vxSetContextAttribute(context, VX_CONTEXT_IMMEDIATE_BORDER, &border, sizeof(border)));

@@ -2137,8 +2137,8 @@ static inline void agoLoadBilinearTaps2x2(const vx_uint8 * pSrc, vx_uint32 strid
 	int t0[4], t1[4], t2[4], t3[4];
 	const int b = _mm_cvtsi128_si32(border);
 	for (int k = 0; k < 4; k++) {
-		const bool x0 = (unsigned int)xs[k] < (unsigned int)w, x1 = (unsigned int)(xs[k] + 1) < (unsigned int)w;
-		const bool y0 = (unsigned int)ys[k] < (unsigned int)h, y1 = (unsigned int)(ys[k] + 1) < (unsigned int)h;
+		const bool x0 = (unsigned int)xs[k] < (unsigned int)w, x1 = (unsigned int)xs[k] + 1u < (unsigned int)w;
+		const bool y0 = (unsigned int)ys[k] < (unsigned int)h, y1 = (unsigned int)ys[k] + 1u < (unsigned int)h;
 		const vx_uint8 * row0 = y0 ? pSrc + (size_t)ys[k] * stride : pSrc;
 		const vx_uint8 * row1 = y1 ? pSrc + (size_t)(ys[k] + 1) * stride : pSrc;
 		t0[k] = (x0 && y0) ? row0[xs[k]] : b;
@@ -2201,20 +2201,21 @@ vx_uint8			* pLocalData
 		r00_x[x] = r00 * x;
 		r10_x[x] = r10 * x;
 	}
-	// the no-border path below reads 4 bytes from the sample's row and from the row under it, so it is only used when all of that stays inside the image
-	bool bBoder = (const1 < 0) | (const2 < 0) | (const1 >= (float)srcWidth - 3.0f) | (const2 >= (float)srcHeight - 1.0f);
+	// the no-border path below reads 4 bytes from the sample's row and from the row under it, so it is only used when all of that stays inside the image;
+	// written as a negated "inside" test so that a NaN corner selects the border path
+	bool bBoder = !((const1 >= 0) & (const2 >= 0) & (const1 < (float)srcWidth - 3.0f) & (const2 < (float)srcHeight - 1.0f));
 	// check for (dstWidth, 0)
 	float x1 = (r00*dstWidth + const1);
 	float y1 = (r10*dstWidth + const2);
-	bBoder |= (x1 < 0) | (y1 < 0) | (x1 >= (float)srcWidth - 3.0f) | (y1 >= (float)srcHeight - 1.0f);
+	bBoder |= !((x1 >= 0) & (y1 >= 0) & (x1 < (float)srcWidth - 3.0f) & (y1 < (float)srcHeight - 1.0f));
 	// check for (0, dstHeight)
 	x1 = (r01*dstHeight + const1);
 	y1 = (r11*dstHeight + const2);
-	bBoder |= (x1 < 0) | (y1 < 0) | (x1 >= (float)srcWidth - 3.0f) | (y1 >= (float)srcHeight - 1.0f);
+	bBoder |= !((x1 >= 0) & (y1 >= 0) & (x1 < (float)srcWidth - 3.0f) & (y1 < (float)srcHeight - 1.0f));
 	// check for (dstWidth, dstHeight)
 	x1 = (r00*dstWidth + r01*dstHeight + const1);
 	y1 = (r10*dstWidth + r11*dstHeight + const2);
-	bBoder |= (x1 < 0) | (y1 < 0) | (x1 >= (float)srcWidth - 3.0f) | (y1 >= (float)srcHeight - 1.0f);
+	bBoder |= !((x1 >= 0) & (y1 >= 0) & (x1 < (float)srcWidth - 3.0f) & (y1 < (float)srcHeight - 1.0f));
 
 	y = 0;
 	if (bBoder){
@@ -2637,14 +2638,6 @@ vx_uint8				 * pLocalData
 	const __m128i pborder = _mm_set1_epi32((int)border);	
 	const __m128 zero = _mm_set1_ps(0);
 	const __m128 oneFloat = _mm_set1_ps(1.0);
-	const __m128i srcbx = _mm_set1_epi32((int)srcWidth);
-	const __m128i srcby = _mm_set1_epi32((int)srcHeight);
-	const __m128i p0mask = _mm_set1_epi32((int)0xFF);
-	const __m128i srcb = _mm_set1_epi32((srcHeight)*srcImageStrideInBytes - 1);
-	const __m128i src_s = _mm_set1_epi32(srcImageStrideInBytes);
-	const __m128i srcbx1 = _mm_set1_epi32((int)(srcWidth));
-	const __m128i srcby1 = _mm_set1_epi32((int)(srcHeight));
-	const __m128i negone = _mm_set1_epi32((int)-1);
 
 	unsigned int x;
 	float *A_x = (float*)pLocalData;
@@ -2671,8 +2664,6 @@ vx_uint8				 * pLocalData
 			__m128 xFraction, yFraction, one_minus_xFraction, one_minus_yFraction;
 			__m128 p0_f, p1_f, p2_f, p3_f;
 			__m128i p0 = _mm_set1_epi8(border), p1, p2 = _mm_set1_epi8(border), p3;	
-			__m128i mask, mask1; // mask for boundary checking 
-			unsigned char *psrc;
 			zmap = _mm_load_ps(&G_x[x]);
 			xmap = _mm_load_ps(&A_x[x]);
 			zmap = _mm_add_ps(zmap, zdest);

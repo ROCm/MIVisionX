@@ -269,6 +269,23 @@ install(DIRECTORY data/videos DESTINATION ${CMAKE_INSTALL_DATADIR}/mivisionx/tes
 # install CMake package config files
 include(CMakePackageConfigHelpers)
 set(MIVISIONX_CONFIG_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/mivisionx")
+# Record which private dependencies the exported shared libraries need at link time, so the
+# package config can find them (their libraries are DT_NEEDED by libopenvx / libvx_rpp).
+set(MIVISIONX_CONFIG_NEEDS_HIP OFF)
+set(MIVISIONX_CONFIG_NEEDS_RPP OFF)
+foreach(_mivisionx_tgt IN ITEMS openvx vx_rpp)
+    if(TARGET ${_mivisionx_tgt})
+        get_target_property(_mivisionx_libs ${_mivisionx_tgt} LINK_LIBRARIES)
+        if("hip::host" IN_LIST _mivisionx_libs)
+            set(MIVISIONX_CONFIG_NEEDS_HIP ON)
+        endif()
+        if("rpp::rpp" IN_LIST _mivisionx_libs)
+            set(MIVISIONX_CONFIG_NEEDS_RPP ON)
+        endif()
+    endif()
+endforeach()
+unset(_mivisionx_tgt)
+unset(_mivisionx_libs)
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/MIVisionXConfig.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/mivisionxConfig.cmake"

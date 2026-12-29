@@ -156,7 +156,7 @@ if (GPU_SUPPORT AND "${BACKEND}" STREQUAL "HIP" AND "${rpp_BACKEND_TYPE}" STREQU
     set(ENABLE_HIP 1)
     include_directories(${ROCM_PATH}/include)
     link_directories(${HIP_PATH}/lib)
-    set(LINK_LIBRARY_LIST ${LINK_LIBRARY_LIST} hip::host)
+    set(LINK_LIBRARY_LIST ${LINK_LIBRARY_LIST} hip::host hip::amdhip64)
     add_library(vx_rpp SHARED ${SOURCES})
     set_target_properties(vx_rpp PROPERTIES LINKER_LANGUAGE CXX)
     set_target_properties(vx_rpp PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -187,23 +187,26 @@ else()
     set(VX_EXT_RPP_AUDIO_SUPPORT 0)
     message("-- ${Yellow}vx_rpp Audio Features Excluded${ColourReset}")
 endif()
-target_compile_definitions(vx_rpp PUBLIC RPP_AUDIO=${VX_EXT_RPP_AUDIO_SUPPORT})
-# RPP_AUDIO reaches only a target that links vx_rpp through CMake, and vx_rpp exports none, so
+target_compile_definitions(vx_rpp PRIVATE RPP_AUDIO=${VX_EXT_RPP_AUDIO_SUPPORT})
+# RPP_AUDIO is private to vx_rpp (it is not part of the exported mivisionx::vx_rpp target), so
 # record the same answer in an installed header the way openvx records its backend type.
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/include/vx_ext_rpp_audio_support.h.in" "${PROJECT_BINARY_DIR}/include/mivisionx/vx_ext_rpp_audio_support.h")
 
 if("${CMAKE_CXX_COMPILER_ID}" STREQUAL "MSVC")
-    set(LINK_LIBRARY_LIST ${LINK_LIBRARY_LIST} OpenVX)
+    set(VX_RPP_OPENVX_LIBRARY OpenVX)
     set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} /MT")
     set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} /MTd")
 else()
-    set(LINK_LIBRARY_LIST ${LINK_LIBRARY_LIST} openvx)
+    set(VX_RPP_OPENVX_LIBRARY openvx)
     # -mavx2 -- Support MMX, SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2, AVX and AVX2 built-in functions and code generation.
     target_compile_options(vx_rpp PRIVATE -mavx2)
 endif()
 
-target_link_libraries(vx_rpp ${LINK_LIBRARY_LIST})
-message("-- ${White}vx_rpp -- Link Libraries:${LINK_LIBRARY_LIST}${ColourReset}")
+# rpp and HIP are implementation details of libvx_rpp.so and stay PRIVATE so the exported
+# mivisionx::vx_rpp target does not require consumers to find them; OpenVX is part of the
+# vx_rpp API (vx_ext_rpp.h includes VX/vx.h), so it is PUBLIC.
+target_link_libraries(vx_rpp PRIVATE ${LINK_LIBRARY_LIST} PUBLIC ${VX_RPP_OPENVX_LIBRARY})
+message("-- ${White}vx_rpp -- Link Libraries:${LINK_LIBRARY_LIST} ${VX_RPP_OPENVX_LIBRARY}${ColourReset}")
 message("-- ${White}vx_rpp -- CMAKE_CXX_FLAGS:${CMAKE_CXX_FLAGS}${ColourReset}")
 
 # Code coverage instrumentation (LLVM source-based coverage).
@@ -222,13 +225,15 @@ target_include_directories(${PROJECT_NAME} PUBLIC
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/mivisionx>)
 
 # install MIVisionX libs -- {ROCM_PATH}/lib
-# Only the runtime install is exported; the dev (symlink-only) and asan
+# Only the runtime install is exported (on Windows the import library goes to
+# dev with the headers); the dev (symlink-only) and asan
 # installs are additional file placements, not additional export entries.
 install(TARGETS ${PROJECT_NAME}
         EXPORT mivisionxTargets
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
             COMPONENT runtime NAMELINK_SKIP
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT runtime
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT dev
         INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mivisionx)
 install(TARGETS ${PROJECT_NAME}
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}

@@ -1,13 +1,34 @@
 @PACKAGE_INIT@
 
-include(CMakeFindDependencyMacro)
+# Usage: find_package(mivisionx CONFIG [COMPONENTS openvx vxu vx_rpp])
+#        target_link_libraries(app mivisionx::openvx mivisionx::vxu)
+# The package name is lowercase (mivisionxConfig.cmake); on a case-sensitive file
+# system find_package(MIVisionX CONFIG) will not find it.
+#
+# openvx, vxu and vx_rpp are shared libraries that link HIP, OpenCL, ROCTX and RPP
+# PRIVATE, so none of their compile flags or library paths reach a consumer. A HIP
+# build still needs libamdhip64 (and vx_rpp needs librpp) resolvable when a consumer
+# links, so those packages are found here, looking first under this install prefix.
+# vx_rpp is optional (built only when RPP was found): request it as a component,
+# or check if(TARGET mivisionx::vx_rpp).
 
-# MIVisionX public targets currently link to hip::host when built for the HIP
-# backend. Consumers using find_package(MIVisionX CONFIG) from a HIP build
-# therefore need HIP on their path, but we do not require it at find time: the
-# imported target records the link and include information it was built with,
-# and HIP is resolved when the consumer links the target.
+include(CMakeFindDependencyMacro)
+if(@MIVISIONX_CONFIG_NEEDS_HIP@)
+    find_dependency(hip HINTS "${PACKAGE_PREFIX_DIR}")
+endif()
+if(@MIVISIONX_CONFIG_NEEDS_RPP@)
+    find_dependency(rpp HINTS "${PACKAGE_PREFIX_DIR}")
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/mivisionxTargets.cmake")
+
+foreach(_mivisionx_comp IN ITEMS openvx vxu vx_rpp)
+    if(TARGET mivisionx::${_mivisionx_comp})
+        set(mivisionx_${_mivisionx_comp}_FOUND TRUE)
+    else()
+        set(mivisionx_${_mivisionx_comp}_FOUND FALSE)
+    endif()
+endforeach()
+unset(_mivisionx_comp)
 
 check_required_components(mivisionx)

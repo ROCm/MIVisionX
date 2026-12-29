@@ -14,6 +14,7 @@ The full documentation for MIVisionX is available at [https://rocm.docs.amd.com/
 * Remap GPU support for packed RGB (`VX_DF_IMAGE_RGB`) and RGBX (`VX_DF_IMAGE_RGBX`) images on the HIP backend, with nearest and bilinear interpolation and undefined/constant border modes; previously Remap ran on the GPU only for `VX_DF_IMAGE_U8`
 * vx_rpp - `vx_ext_rpp_audio_support.h`, an installed header reporting whether this vx_rpp build has audio kernels. vx_rpp already recorded that in a `RPP_AUDIO` compile definition, which reaches only a target linking vx_rpp through CMake, and vx_rpp exports none; a consumer could not tell a build with audio from one without, because the audio entry points in `vx_ext_rpp.h` are declared and exported either way. vx_rpp version bumped to 3.3.3 so a consumer can tell whether to expect the header
 * Support for `gfx1250-strict` and `gfx1251`
+* CMake package config files: `find_package(mivisionx CONFIG)` provides the imported targets `mivisionx::openvx`, `mivisionx::vxu` and, when built, `mivisionx::vx_rpp` (also requestable as `COMPONENTS openvx vxu vx_rpp`). The files install to `lib/cmake/mivisionx` in the dev package. HIP, OpenCL, ROCTX and RPP are now private link dependencies of the shared libraries; the package config finds HIP and RPP itself when the build used them
 
 ### Fixed
 * MinMaxLoc count-scalar type: `ovxKernel_MinMaxLoc` and all `agoKernel_MinMaxLoc_*` sub-kernels now declare and write count outputs as `VX_TYPE_SIZE` instead of `VX_TYPE_UINT32`, matching the OpenVX 1.3.2 spec and Khronos CTS

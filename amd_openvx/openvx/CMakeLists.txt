@@ -92,7 +92,7 @@ if (GPU_SUPPORT AND "${BACKEND}" STREQUAL "OPENCL")
     if(OpenCL_FOUND)
         set(ENABLE_OPENCL 1)
         include_directories(${OpenCL_INCLUDE_DIRS} ${OpenCL_INCLUDE_DIRS}/Headers)
-        target_link_libraries(openvx ${OpenCL_LIBRARIES})
+        target_link_libraries(openvx PRIVATE ${OpenCL_LIBRARIES})
         message("-- ${Green}AMD OpenVX -- OpenVX built with OpenCL Support${ColourReset}")
         message("-- ${Blue}Using OpenCL Library -- ${OpenCL_LIBRARIES}${ColourReset}")
     else()
@@ -109,7 +109,9 @@ elseif (GPU_SUPPORT AND "${BACKEND}" STREQUAL "HIP")
         include_directories(${ROCM_PATH}/include)
         include_directories(hipvx)
         link_directories(${HIP_PATH}/lib)
-        target_link_libraries(openvx hip::host)
+        # hip::amdhip64 is named as well so the exported target records libamdhip64 as a
+        # dependent library and a consumer link can resolve it (rpath-link).
+        target_link_libraries(openvx PRIVATE hip::host hip::amdhip64)
         add_dependencies(openvx openvx_hip)
         target_sources(openvx PRIVATE $<TARGET_OBJECTS:openvx_hip>)
         message("-- ${Green}AMD OpenVX -- OpenVX built with HIP Support${ColourReset}")
@@ -127,7 +129,7 @@ if(MIVISIONX_ENABLE_ROCPROF)
     find_library(ROCTX_LIB roctx64 PATHS ${ROCM_PATH}/lib)
     if(ROCTX_LIB)
         include_directories(${ROCM_PATH}/include)
-        target_link_libraries(openvx ${ROCTX_LIB})
+        target_link_libraries(openvx PRIVATE ${ROCTX_LIB})
         target_compile_definitions(openvx PRIVATE MIVISIONX_ENABLE_ROCPROF=1)
         message("-- ${Green}AMD OpenVX -- ROCTX/rocprof tracing enabled${ColourReset}")
         message("-- ${Blue}Using ROCTX Library -- ${ROCTX_LIB}${ColourReset}")
@@ -140,7 +142,7 @@ target_compile_definitions(openvx PRIVATE ENABLE_OPENCL=${ENABLE_OPENCL})
 target_compile_definitions(openvx PRIVATE ENABLE_HIP=${ENABLE_HIP})
 target_compile_definitions(vxu PRIVATE ENABLE_OPENCL=${ENABLE_OPENCL})
 target_compile_definitions(vxu PRIVATE ENABLE_HIP=${ENABLE_HIP})
-target_link_libraries(vxu openvx)
+target_link_libraries(vxu PUBLIC openvx)
 
 set_target_properties(openvx PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR})
 set_target_properties(vxu PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR})
@@ -156,13 +158,15 @@ target_include_directories(vxu PUBLIC
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/mivisionx>)
 
 # install MIVisionX libs -- {ROCM_PATH}/lib
-# Only the runtime install is exported; the dev (symlink-only) and asan
+# Only the runtime install is exported (on Windows the import library goes to
+# dev with the headers); the dev (symlink-only) and asan
 # installs are additional file placements, not additional export entries.
 install(TARGETS openvx
         EXPORT mivisionxTargets
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
             COMPONENT runtime NAMELINK_SKIP
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT runtime
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT dev
         INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mivisionx)
 install(TARGETS openvx
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -174,7 +178,8 @@ install(TARGETS vxu
         EXPORT mivisionxTargets
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
             COMPONENT runtime NAMELINK_SKIP
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT runtime
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT dev
         INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mivisionx)
 install(TARGETS vxu
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -230,7 +235,7 @@ else()
     target_compile_definitions(openvx PRIVATE USE_FMA=1)
     target_compile_definitions(openvx PRIVATE USE_BMI2=1)
     if(NOT APPLE)
-        target_link_libraries(openvx dl m)
+        target_link_libraries(openvx PRIVATE dl m)
     endif()
     # Code coverage instrumentation (LLVM source-based coverage).
     # Applied to both openvx and vxu so libopenvx.so and libvxu.so emit profile

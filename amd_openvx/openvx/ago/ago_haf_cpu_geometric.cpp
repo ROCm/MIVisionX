@@ -2656,197 +2656,82 @@ vx_uint8				 * pLocalData
 		G_x[x] = g * x;			// (eg - dh)
 	}
 
-#if 0
-	// find out if all the mapped pixels are within valid range or not
-	// find out if all the mapped pixels are within valid range or not
-	float z, x0, y0, x1, y1;
-	z = (float)(1.0 / i);
-	x0 = c * z;
-	y0 = f * z;
-	z = (float)(1.0 / (h * dstHeight + g*dstWidth + i));
-	x1 = (a*dstWidth + b * dstHeight + c) * z;
-	y1 = (d*dstWidth + e * dstHeight + f) * z;
-	bool bBoder = (x0 < 0) | (y0 < 0) | (x0 >= srcWidth) | (y0 >= srcHeight);
-	bBoder |= (x1 < 0) | (y1 < 0) | (x1 >= srcWidth) | (y1 >= srcHeight);
-#endif
-	bool bBoder = 1;
-
 	unsigned int y = 0;
-	if (bBoder){
-		// do the plain vanilla version with floating point division in inner_loop
-		while (y < dstHeight)
+	// do the plain vanilla version with floating point division in inner_loop
+	while (y < dstHeight)
+	{
+		xdest = _mm_set1_ps(y*b + c);
+		ydest = _mm_set1_ps(y*e + f);
+		zdest = _mm_set1_ps(y*h + i);
+		x = 0;
+		unsigned int *dst = (unsigned int *)pDstImage;
+		while (x < dstWidth)
 		{
-			xdest = _mm_set1_ps(y*b + c);
-			ydest = _mm_set1_ps(y*e + f);
-			zdest = _mm_set1_ps(y*h + i);
-			x = 0;
-			unsigned int *dst = (unsigned int *)pDstImage;
-			while (x < dstWidth)
-			{
-				__m128 xmap, ymap, zmap;
-				__m128 xFraction, yFraction, one_minus_xFraction, one_minus_yFraction;
-				__m128 p0_f, p1_f, p2_f, p3_f;
-				__m128i p0 = _mm_set1_epi8(border), p1, p2 = _mm_set1_epi8(border), p3;	
-				__m128i mask, mask1; // mask for boundary checking 
-				unsigned char *psrc;
-				zmap = _mm_load_ps(&G_x[x]);
-				xmap = _mm_load_ps(&A_x[x]);
-				zmap = _mm_add_ps(zmap, zdest);
-				ymap = _mm_load_ps(&D_x[x]);
-				zmap = _mm_div_ps(oneFloat, zmap);
-				xmap = _mm_add_ps(xmap, xdest);
-				ymap = _mm_add_ps(ymap, ydest);
-				xmap = _mm_mul_ps(xmap, zmap);
-				ymap = _mm_mul_ps(ymap, zmap);
-				xmask.f = _mm_cmplt_ps(xmap, zero);
-				ymask.f = _mm_cmplt_ps(ymap, zero);
-				// convert to integer with rounding towards zero
-				xint.i = _mm_cvttps_epi32(xmap);
-				xint.i = _mm_sub_epi32(xint.i, _mm_srli_epi32(xmask.i, 31));
-				yint.i = _mm_cvttps_epi32(ymap);
-				yint.i = _mm_sub_epi32(yint.i, _mm_srli_epi32(ymask.i, 31));
+			__m128 xmap, ymap, zmap;
+			__m128 xFraction, yFraction, one_minus_xFraction, one_minus_yFraction;
+			__m128 p0_f, p1_f, p2_f, p3_f;
+			__m128i p0 = _mm_set1_epi8(border), p1, p2 = _mm_set1_epi8(border), p3;	
+			__m128i mask, mask1; // mask for boundary checking 
+			unsigned char *psrc;
+			zmap = _mm_load_ps(&G_x[x]);
+			xmap = _mm_load_ps(&A_x[x]);
+			zmap = _mm_add_ps(zmap, zdest);
+			ymap = _mm_load_ps(&D_x[x]);
+			zmap = _mm_div_ps(oneFloat, zmap);
+			xmap = _mm_add_ps(xmap, xdest);
+			ymap = _mm_add_ps(ymap, ydest);
+			xmap = _mm_mul_ps(xmap, zmap);
+			ymap = _mm_mul_ps(ymap, zmap);
+			xmask.f = _mm_cmplt_ps(xmap, zero);
+			ymask.f = _mm_cmplt_ps(ymap, zero);
+			// convert to integer with rounding towards zero
+			xint.i = _mm_cvttps_epi32(xmap);
+			xint.i = _mm_sub_epi32(xint.i, _mm_srli_epi32(xmask.i, 31));
+			yint.i = _mm_cvttps_epi32(ymap);
+			yint.i = _mm_sub_epi32(yint.i, _mm_srli_epi32(ymask.i, 31));
 
-				//xFraction = xmap-xint;
-				//yFraction = ymap-yint;
-				xFraction = _mm_cvtepi32_ps(xint.i);
-				yFraction = _mm_cvtepi32_ps(yint.i);
-				xFraction = _mm_sub_ps(xmap, xFraction);
-				yFraction = _mm_sub_ps(ymap, yFraction);
+			//xFraction = xmap-xint;
+			//yFraction = ymap-yint;
+			xFraction = _mm_cvtepi32_ps(xint.i);
+			yFraction = _mm_cvtepi32_ps(yint.i);
+			xFraction = _mm_sub_ps(xmap, xFraction);
+			yFraction = _mm_sub_ps(ymap, yFraction);
 
-				//(1-xFraction)
-				//(1-yFraction)
-				one_minus_xFraction = _mm_sub_ps(oneFloat, xFraction);
-				one_minus_yFraction = _mm_sub_ps(oneFloat, yFraction);
+			//(1-xFraction)
+			//(1-yFraction)
+			one_minus_xFraction = _mm_sub_ps(oneFloat, xFraction);
+			one_minus_yFraction = _mm_sub_ps(oneFloat, yFraction);
 
-				// read the 2x2 neighbourhood; a pixel outside the image is not read and is the border value
-				agoLoadBilinearTaps2x2(pSrcImage, srcImageStrideInBytes, (int)srcWidth, (int)srcHeight, xint.i, yint.i, pborder, p0, p1, p2, p3);
+			// read the 2x2 neighbourhood; a pixel outside the image is not read and is the border value
+			agoLoadBilinearTaps2x2(pSrcImage, srcImageStrideInBytes, (int)srcWidth, (int)srcHeight, xint.i, yint.i, pborder, p0, p1, p2, p3);
 
-				p0_f = _mm_cvtepi32_ps(p0);
-				p1_f = _mm_cvtepi32_ps(p1);
-				p2_f = _mm_cvtepi32_ps(p2);
-				p3_f = _mm_cvtepi32_ps(p3);
+			p0_f = _mm_cvtepi32_ps(p0);
+			p1_f = _mm_cvtepi32_ps(p1);
+			p2_f = _mm_cvtepi32_ps(p2);
+			p3_f = _mm_cvtepi32_ps(p3);
 
-				p0_f = _mm_mul_ps(p0_f, one_minus_xFraction);
-				p0_f = _mm_mul_ps(p0_f, one_minus_yFraction);
-				p1_f = _mm_mul_ps(p1_f, xFraction);
-				p1_f = _mm_mul_ps(p1_f, one_minus_yFraction);
-				p2_f = _mm_mul_ps(p2_f, one_minus_xFraction);
-				p2_f = _mm_mul_ps(p2_f, yFraction);
-				p3_f = _mm_mul_ps(p3_f, xFraction);
-				p3_f = _mm_mul_ps(p3_f, yFraction);
+			p0_f = _mm_mul_ps(p0_f, one_minus_xFraction);
+			p0_f = _mm_mul_ps(p0_f, one_minus_yFraction);
+			p1_f = _mm_mul_ps(p1_f, xFraction);
+			p1_f = _mm_mul_ps(p1_f, one_minus_yFraction);
+			p2_f = _mm_mul_ps(p2_f, one_minus_xFraction);
+			p2_f = _mm_mul_ps(p2_f, yFraction);
+			p3_f = _mm_mul_ps(p3_f, xFraction);
+			p3_f = _mm_mul_ps(p3_f, yFraction);
 
-				p0_f = _mm_add_ps(p0_f, p1_f);
-				p0_f = _mm_add_ps(p0_f, p2_f);
-				p0_f = _mm_add_ps(p0_f, p3_f);
-				p0 = _mm_cvttps_epi32(p0_f);
+			p0_f = _mm_add_ps(p0_f, p1_f);
+			p0_f = _mm_add_ps(p0_f, p2_f);
+			p0_f = _mm_add_ps(p0_f, p3_f);
+			p0 = _mm_cvttps_epi32(p0_f);
 
-				// convert to unsigned char and write to dst
-				p0 = _mm_packus_epi32(p0, zeromask);
-				p0 = _mm_packus_epi16(p0, zeromask);
-				*dst++ = M128I(p0).m128i_i32[0];
-				x += 4;
-			}
-			y++;
-			pDstImage += dstImageStrideInBytes;
+			// convert to unsigned char and write to dst
+			p0 = _mm_packus_epi32(p0, zeromask);
+			p0 = _mm_packus_epi16(p0, zeromask);
+			*dst++ = M128I(p0).m128i_i32[0];
+			x += 4;
 		}
-	}else{ 
-		// do the plain vanilla version with floating point division in inner_loop
-		while (y < dstHeight)
-		{
-			xdest = _mm_set1_ps(y*b + c);
-			ydest = _mm_set1_ps(y*e + f);
-			zdest = _mm_set1_ps(y*h + i);
-			x = 0;
-			unsigned int *dst = (unsigned int *)pDstImage;
-			while (x < dstWidth)
-			{
-				__m128 xmap, ymap, zmap;
-				__m128 xFraction, yFraction, one_minus_xFraction, one_minus_yFraction;
-				__m128 p0_f, p1_f, p2_f, p3_f;
-				__m128i p0, p1, p2, p3;			// pixels in src 
-				unsigned char *psrc;
-
-				zmap = _mm_load_ps(&G_x[x]);
-				xmap = _mm_load_ps(&A_x[x]);
-				zmap = _mm_add_ps(zmap, zdest);
-				ymap = _mm_load_ps(&D_x[x]);
-				zmap = _mm_div_ps(oneFloat, zmap);
-				xmap = _mm_add_ps(xmap, xdest);
-				ymap = _mm_add_ps(ymap, ydest);
-				xmap = _mm_mul_ps(xmap, zmap);
-				ymap = _mm_mul_ps(ymap, zmap);
-
-				// convert to integer with rounding towards zero
-				xint.i = _mm_cvttps_epi32(xmap);
-				yint.i = _mm_cvttps_epi32(ymap);
-
-				//xFraction = xmap-xint;
-				//yFraction = ymap-yint;
-				xFraction = _mm_cvtepi32_ps(xint.i);
-				yFraction = _mm_cvtepi32_ps(yint.i);
-				xFraction = _mm_sub_ps(xmap, xFraction);
-				yFraction = _mm_sub_ps(ymap, yFraction);
-
-				//(1-xFraction)
-				//(1-yFraction)
-				one_minus_xFraction = _mm_sub_ps(oneFloat, xFraction);
-				one_minus_yFraction = _mm_sub_ps(oneFloat, yFraction);
-
-				// read pixels from src and re-arrange
-				psrc = pSrcImage + (yint.s32[0] * srcImageStrideInBytes + xint.s32[0]);
-				M128I(p0).m128i_u32[0] = ((unsigned int *)psrc)[0];
-				M128I(p2).m128i_u32[0] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
-
-				psrc = pSrcImage + (yint.s32[1] * srcImageStrideInBytes + xint.s32[1]);
-				M128I(p0).m128i_u32[1] = ((unsigned int *)psrc)[0];
-				M128I(p2).m128i_u32[1] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
-
-				psrc = pSrcImage + (yint.s32[2] * srcImageStrideInBytes + xint.s32[2]);
-				M128I(p0).m128i_u32[2] = ((unsigned int *)psrc)[0];
-				M128I(p2).m128i_u32[2] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
-
-				psrc = pSrcImage + (yint.s32[3] * srcImageStrideInBytes + xint.s32[3]);
-				M128I(p0).m128i_u32[3] = ((unsigned int *)psrc)[0];
-				M128I(p2).m128i_u32[3] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
-
-				// get p0, p1, p2, p3 by masking and shifting
-				p1 = p0;
-				p0 = _mm_and_si128(p0, p0mask);
-				p1 = _mm_srli_epi32(p1, 8);
-				p3 = p2;
-				p2 = _mm_and_si128(p2, p0mask);
-				p3 = _mm_srli_epi32(p3, 8);
-				p1 = _mm_and_si128(p1, p0mask);
-				p3 = _mm_and_si128(p3, p0mask);
-
-				p0_f = _mm_cvtepi32_ps(p0);
-				p1_f = _mm_cvtepi32_ps(p1);
-				p2_f = _mm_cvtepi32_ps(p2);
-				p3_f = _mm_cvtepi32_ps(p3);
-
-				p0_f = _mm_mul_ps(p0_f, one_minus_xFraction);
-				p0_f = _mm_mul_ps(p0_f, one_minus_yFraction);
-				p1_f = _mm_mul_ps(p1_f, xFraction);
-				p1_f = _mm_mul_ps(p1_f, one_minus_yFraction);
-				p2_f = _mm_mul_ps(p2_f, one_minus_xFraction);
-				p2_f = _mm_mul_ps(p2_f, yFraction);
-				p3_f = _mm_mul_ps(p3_f, xFraction);
-				p3_f = _mm_mul_ps(p3_f, yFraction);
-
-				p0_f = _mm_add_ps(p0_f, p1_f);
-				p2_f = _mm_add_ps(p2_f, p3_f);
-				p0_f = _mm_add_ps(p0_f, p2_f);
-				p0 = _mm_cvttps_epi32(p0_f);
-
-				// convert to unsigned char and write to dst
-				p0 = _mm_packus_epi32(p0, zeromask);
-				p0 = _mm_packus_epi16(p0, zeromask);
-				*dst++ = M128I(p0).m128i_i32[0];
-				x += 4;
-			}
-			y++;
-			pDstImage += dstImageStrideInBytes;
-		}
+		y++;
+		pDstImage += dstImageStrideInBytes;
 	}
 	return AGO_SUCCESS;
 }

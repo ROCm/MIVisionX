@@ -73,6 +73,20 @@ typedef struct d_KeyPt {
 
 // common device kernels
 
+// Copies the 8 source bytes that start at byte goffset (relative to the first pixel) into dst. Only bytes inside
+// the image buffer [lo, hi) are read, so a chunk that starts before the first pixel or ends after the last one
+// still loads the part that is inside it; the other bytes are set to 0.
+__device__ __forceinline__ void hip_load_chunk8(uchar *dst, const uchar *pSrcImage, int goffset, int lo, int hi) {
+    if (goffset >= lo && goffset + 8 <= hi) {
+        *((uint2 *)dst) = *((const uint2 *)(&pSrcImage[goffset]));
+    } else {
+        for (int i = 0; i < 8; i++) {
+            int o = goffset + i;
+            dst[i] = (o >= lo && o < hi) ? pSrcImage[o] : (uchar)0;
+        }
+    }
+}
+
 __device__ __forceinline__ uint hip_pack(float4 src) {
     return __builtin_amdgcn_cvt_pk_u8_f32(src.w, 3,
            __builtin_amdgcn_cvt_pk_u8_f32(src.z, 2,

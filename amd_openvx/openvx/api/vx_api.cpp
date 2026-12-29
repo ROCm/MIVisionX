@@ -1578,8 +1578,10 @@ VX_API_ENTRY vx_status VX_API_CALL vxSetImagePixelValues(vx_image image, const v
     AgoData * image_data = (AgoData *)image;
     if (agoIsValidData(image_data, VX_TYPE_IMAGE))
     {
+        if (!pixel_value)
+            return VX_ERROR_INVALID_PARAMETERS;
         CAgoLock lock(image_data->ref.context->cs);
-           status = VX_ERROR_INVALID_PARAMETERS;
+        status = VX_ERROR_INVALID_PARAMETERS;
         vx_uint32 x, y, p, width, height;
         vx_size planes = 0;
         vx_rectangle_t rect = {0,0,0,0};
@@ -9890,6 +9892,20 @@ VX_API_ENTRY vx_status VX_API_CALL vxSetMetaFormatFromReference(vx_meta_format m
             break;
         case VX_TYPE_THRESHOLD:
             meta->data.u.thr.thresh_type = ref->u.thr.thresh_type;
+            meta->data.u.thr.input_format = ref->u.thr.input_format;
+            meta->data.u.thr.output_format = ref->u.thr.output_format;
+            break;
+        case VX_TYPE_TENSOR:
+            meta->data.u.tensor.num_dims = ref->u.tensor.num_dims;
+            memcpy(meta->data.u.tensor.dims, ref->u.tensor.dims,
+                   ref->u.tensor.num_dims * sizeof(vx_size));
+            meta->data.u.tensor.data_type = ref->u.tensor.data_type;
+            meta->data.u.tensor.fixed_point_pos = ref->u.tensor.fixed_point_pos;
+            break;
+        case VX_TYPE_CONVOLUTION:
+            meta->data.u.conv.columns = ref->u.conv.columns;
+            meta->data.u.conv.rows = ref->u.conv.rows;
+            meta->data.u.conv.shift = ref->u.conv.shift;
             break;
         case VX_TYPE_MATRIX:
             meta->data.u.mat.type = ref->u.mat.type;
@@ -10267,8 +10283,8 @@ VX_API_ENTRY vx_status VX_API_CALL vxQueryTensor(vx_tensor tensor, vx_enum attri
 
 // Row-by-row (dimension 0) copy between a tensor and user memory for every dimension of the patch
 // [start, end): dimensions 1 .. num_of_dims-1 are walked, so 5-D and 6-D tensors are copied in full,
-// and each row copies only the patch's [start[0], end[0]) elements. Offsets keep the established
-// convention: absolute indices for both the tensor and the user buffer.
+// and each row copies only the patch's [start[0], end[0]) elements. The tensor is addressed by absolute
+// index; the user buffer holds only the patch, so it is addressed by (index - start).
 static void agoCopyTensorRows(AgoData * data, vx_size num_of_dims, const vx_size * start, const vx_size * end,
                               const vx_size * user_stride, vx_uint8 * user_ptr, bool toUser)
 {
@@ -10280,7 +10296,7 @@ static void agoCopyTensorRows(AgoData * data, vx_size num_of_dims, const vx_size
         vx_size offset = 0, uoffset = 0;
         for (vx_size i = 0; i < num_of_dims; i++) {
             offset += data->u.tensor.stride[i] * index[i];
-            uoffset += user_stride[i] * index[i];
+            uoffset += user_stride[i] * (index[i] - start[i]);
         }
         if (toUser)
             memcpy(user_ptr + uoffset, data->buffer + offset, size0);
@@ -10878,6 +10894,18 @@ VX_API_ENTRY vx_status VX_API_CALL vxQueryMetaFormatAttribute(vx_meta_format met
             case VX_THRESHOLD_TYPE:
                 if (size == sizeof(vx_enum) && meta->data.ref.type == VX_TYPE_THRESHOLD) {
                     *(vx_enum *)ptr = meta->data.u.thr.thresh_type;
+                    status = VX_SUCCESS;
+                }
+                break;
+            case VX_THRESHOLD_INPUT_FORMAT:
+                if (size == sizeof(vx_df_image) && meta->data.ref.type == VX_TYPE_THRESHOLD) {
+                    *(vx_df_image *)ptr = meta->data.u.thr.input_format;
+                    status = VX_SUCCESS;
+                }
+                break;
+            case VX_THRESHOLD_OUTPUT_FORMAT:
+                if (size == sizeof(vx_df_image) && meta->data.ref.type == VX_TYPE_THRESHOLD) {
+                    *(vx_df_image *)ptr = meta->data.u.thr.output_format;
                     status = VX_SUCCESS;
                 }
                 break;

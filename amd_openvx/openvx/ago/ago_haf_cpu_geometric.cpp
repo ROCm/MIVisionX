@@ -1833,6 +1833,20 @@ int HafCpu_WarpAffine_U8_U8_Nearest_Constant
 	return AGO_SUCCESS;
 }
 
+// The 4 bytes at p, of which the caller uses the first two (the sample and its right neighbour). With nearEnd set the load does not read at or
+// past pEnd: a clamped sample can be the last byte of the image, whose right neighbour is outside it.
+static inline unsigned int agoLoad4Row2(const vx_uint8 * p, const vx_uint8 * pEnd, bool nearEnd)
+{
+	unsigned int v;
+	if (!nearEnd || p + 4 <= pEnd) {
+		memcpy(&v, p, 4);
+		return v;
+	}
+	v = p[0];
+	if (p + 1 < pEnd) v |= (unsigned int)p[1] << 8;
+	return v;
+}
+
 int HafCpu_WarpAffine_U8_U8_Bilinear
 (
 	vx_uint32             dstWidth,
@@ -1880,20 +1894,24 @@ int HafCpu_WarpAffine_U8_U8_Bilinear
 		r00_x[x] = r00 * x;
 		r10_x[x] = r10 * x;
 	}
-	bool bBoder = (const1 < 0) | (const2 < 0) | (const1 >= srcWidth) | (const2 >= srcHeight);
+	// the no-border path below reads 4 bytes from the sample's row and from the row under it, so it is only used when all of that stays inside the image;
+	// written as a negated "inside" test so that a NaN corner selects the border path
+	bool bBoder = !((const1 >= 0) & (const2 >= 0) & (const1 < (float)srcWidth - 3.0f) & (const2 < (float)srcHeight - 1.0f));
 	// check for (dstWidth, 0)
 	float x1 = (r00*dstWidth  + const1);
 	float y1 = (r10*dstWidth  + const2);
-	bBoder |= (x1 < 0) | (y1 < 0) | (x1 >= srcWidth) | (y1 >= srcHeight);
+	bBoder |= !((x1 >= 0) & (y1 >= 0) & (x1 < (float)srcWidth - 3.0f) & (y1 < (float)srcHeight - 1.0f));
 	// check for (0, dstHeight)
 	x1 = (r01*dstHeight + const1);
 	y1 = (r11*dstHeight + const2);
-	bBoder |= (x1 < 0) | (y1 < 0) | (x1 >= srcWidth) | (y1 >= srcHeight);
+	bBoder |= !((x1 >= 0) & (y1 >= 0) & (x1 < (float)srcWidth - 3.0f) & (y1 < (float)srcHeight - 1.0f));
 	// check for (dstWidth, dstHeight)
 	x1 = (r00*dstWidth + r01*dstHeight + const1);
 	y1 = (r10*dstWidth + r11*dstHeight + const2);
-	bBoder |= (x1 < 0) | (y1 < 0) | (x1 >= srcWidth) | (y1 >= srcHeight);
+	bBoder |= !((x1 >= 0) & (y1 >= 0) & (x1 < (float)srcWidth - 3.0f) & (y1 < (float)srcHeight - 1.0f));
 
+	const vx_uint8 * pSrcEnd = pSrcImage + (size_t)srcHeight * srcImageStrideInBytes;
+	const __m128i endLimit = _mm_set1_epi32((int)((srcHeight - 1) * srcImageStrideInBytes) - 4);
 	y = 0;
 	if (bBoder){
 		__m128i srcb = _mm_set1_epi32((srcHeight-1)*srcImageStrideInBytes - 1);
@@ -1946,23 +1964,25 @@ int HafCpu_WarpAffine_U8_U8_Bilinear
 					one_minus_yFraction = _mm_sub_ps(oneFloat, yFraction);
 					yint = _mm_min_epi32(yint, srcb);
 					yint = _mm_max_epi32(yint, zeromask);
+					// only a sample within the last 3 bytes before the second row's end can have its 4-byte load run past the image
+					const bool nearEnd = _mm_movemask_epi8(_mm_cmpgt_epi32(yint, endLimit)) != 0;
 
 					// read pixels from src and re-arrange
 					psrc = pSrcImage + M128I(yint).m128i_u32[0];
 					M128I(p0).m128i_u32[0] = ((unsigned int *)psrc)[0];
-					M128I(p2).m128i_u32[0] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
+					M128I(p2).m128i_u32[0] = agoLoad4Row2(psrc + srcImageStrideInBytes, pSrcEnd, nearEnd);
 
 					psrc = pSrcImage + M128I(yint).m128i_u32[1];
 					M128I(p0).m128i_u32[1] = ((unsigned int *)psrc)[0];
-					M128I(p2).m128i_u32[1] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
+					M128I(p2).m128i_u32[1] = agoLoad4Row2(psrc + srcImageStrideInBytes, pSrcEnd, nearEnd);
 
 					psrc = pSrcImage + M128I(yint).m128i_u32[2];
 					M128I(p0).m128i_u32[2] = ((unsigned int *)psrc)[0];
-					M128I(p2).m128i_u32[2] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
+					M128I(p2).m128i_u32[2] = agoLoad4Row2(psrc + srcImageStrideInBytes, pSrcEnd, nearEnd);
 
 					psrc = pSrcImage + M128I(yint).m128i_u32[3];
 					M128I(p0).m128i_u32[3] = ((unsigned int *)psrc)[0];
-					M128I(p2).m128i_u32[3] = ((unsigned int *)(psrc + srcImageStrideInBytes))[0];
+					M128I(p2).m128i_u32[3] = agoLoad4Row2(psrc + srcImageStrideInBytes, pSrcEnd, nearEnd);
 
 					// get p0, p1, p2, p3 by masking and shifting
 					p1 = p0;
